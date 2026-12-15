@@ -2,11 +2,9 @@
 
 Serverless, end-to-end encrypted two-phone SMS chat, per-app notification history, and remote phone control for Android—powered by Firebase Firestore and Jetpack Compose.
 
-<a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium%3A%2F%2Fadd%2Fhttps%3A%2F%2Fgithub.com%2FKScheid%2FParallel-">
+<a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium%3A%2F%2Fadd%2Fhttps%3A%2F%2Fgithub.com%2FKScheid%2FParallel-Sync">
   <img src="https://raw.githubusercontent.com/ImranR98/Obtainium/main/assets/graphics/badge_obtainium.png" alt="Get it on Obtainium" height="54" />
 </a>
-
-> **Using a Private Repo with Obtainium?** You can keep this repository private. Create a **Fine-grained Personal Access Token** in GitHub (**Settings → Developer settings → Personal access tokens**) with **Contents: Read-only** access for `Parallel-`, paste it into Obtainium under **Settings → Source-specific → GitHub Personal Access Token**, and then tap the badge above.
 
 ## Features
 
