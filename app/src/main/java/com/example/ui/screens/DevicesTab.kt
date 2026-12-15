@@ -151,7 +151,7 @@ fun DevicesTab(
                     color = MaterialTheme.colorScheme.onBackground,
                 )
                 Text(
-                    text = "Control Phone B remotely, monitor telemetry & manage AES-256 sync",
+                    text = "Control your paired phone remotely, monitor telemetry & manage AES-256 sync",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

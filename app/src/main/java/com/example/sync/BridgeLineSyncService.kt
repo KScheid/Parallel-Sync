@@ -146,7 +146,7 @@ class BridgeLineSyncService : Service() {
         lastThreadTimestampById.clear()
 
         syncJob = serviceScope.launch {
-            // 1. Threads listener: alerts Phone A on incoming SMS + auto-sends queued replies on Phone B
+            // 1. Threads listener: alerts receiving devices on incoming SMS + auto-sends queued replies on relay hosts
             launch {
                 repository.observeThreads(uid)
                     .catch { e ->
@@ -158,7 +158,7 @@ class BridgeLineSyncService : Service() {
                     }
             }
 
-            // 2. Notifications listener: mirrors encrypted Phone B app notifications to Phone A
+            // 2. Notifications listener: mirrors encrypted app notifications from paired devices
             if (settings.syncMode.canReceiveSyncedData) {
                 launch {
                     repository.observeNotifications(uid)
@@ -172,7 +172,7 @@ class BridgeLineSyncService : Service() {
                 }
             }
 
-            // 3. Remote Commands listener: executes remote control actions sent from Phone A to Phone B
+            // 3. Remote Commands listener: executes remote control actions sent from linked devices
             if (settings.syncMode.canActAsBridge) {
                 launch {
                     repository.observeRemoteCommands(uid)
@@ -194,7 +194,7 @@ class BridgeLineSyncService : Service() {
         settings: LocalDeviceSettings,
         key: SecretKey?,
     ) {
-        // On Phone B (Bridge/Two-Way), immediately auto-dispatch any pending remote replies!
+        // On relay-capable devices (Send Only / Two-Way), immediately auto-dispatch any pending remote replies!
         if (settings.syncMode.canActAsBridge && settings.smsSyncEnabled) {
             threads.filter { it.pendingReplyCount > 0L }.forEach { thread ->
                 dispatchPendingRepliesForThread(uid, thread, settings, key)

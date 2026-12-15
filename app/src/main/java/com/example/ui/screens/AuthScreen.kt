@@ -165,7 +165,7 @@ fun AuthScreen(
             Spacer(modifier = Modifier.height(8.dp))
 
             Text(
-                text = "Text through Phone B from anywhere with AES-256 encryption, browse notification history grouped by app with per-app toggles, and remotely control your second phone—no self-hosted server needed.",
+                text = "Text through your linked phone from anywhere with AES-256 encryption, browse notification history grouped by app with per-app toggles, and remotely control your other device—no self-hosted server needed.",
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.fillMaxWidth(),
@@ -175,8 +175,8 @@ fun AuthScreen(
 
             FeatureHighlightRow(
                 icon = Icons.AutoMirrored.Filled.Chat,
-                title = "Chat App for Phone B's SMS",
-                description = "Full chat threads per phone number with remote SMS replies sent through Phone B.",
+                title = "Chat View for Synced SMS",
+                description = "Full chat threads per phone number with remote SMS replies sent through your linked phone.",
             )
             Spacer(modifier = Modifier.height(10.dp))
             FeatureHighlightRow(
@@ -188,13 +188,13 @@ fun AuthScreen(
             FeatureHighlightRow(
                 icon = Icons.Filled.Notifications,
                 title = "Per-App Notification History",
-                description = "Browse Phone B's notifications sorted by app and mute syncing per app anytime.",
+                description = "Browse synced notifications sorted by app and mute syncing per app anytime.",
             )
             Spacer(modifier = Modifier.height(10.dp))
             FeatureHighlightRow(
                 icon = Icons.Filled.SettingsRemote,
-                title = "Remote Control Over Phone B",
-                description = "Check battery & network, pull SMS inbox, adjust ringer, or ping Phone B remotely.",
+                title = "Full Remote Device Control",
+                description = "Check battery & network, pull SMS inbox, adjust ringer, or ring your paired phone remotely.",
             )
 
             if (errorMessage != null) {

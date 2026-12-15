@@ -9,9 +9,9 @@
     <string name="nav_remote">Remote</string>
     <string name="action_new_chat">New Chat</string>
     <string name="empty_messages_title">No synced text chats yet</string>
-    <string name="empty_messages_body">Start a new chat to text any phone number remotely through Phone B, or import Phone B\'s recent SMS inbox from the Remote tab.</string>
+    <string name="empty_messages_body">Start a new chat to text any phone number remotely through a linked SIM, or import recent SMS messages from the Remote tab.</string>
     <string name="empty_notifs_title">No synced notifications yet</string>
-    <string name="empty_notifs_body">Enable Notification Access on Phone B to mirror app notifications here, sorted by app with per-app sync toggles.</string>
+    <string name="empty_notifs_body">Enable Notification Access on your sending phone to mirror app notifications here, sorted by app with per-app sync toggles.</string>
     <string name="empty_devices_title">Only this phone is linked</string>
     <string name="empty_devices_body">Install Parallel on your second phone, sign in with the same Google account, and enter the same encryption passphrase to pair.</string>
 </resources>

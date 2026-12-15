@@ -443,7 +443,7 @@ private fun SyncedNotificationCard(
                 Spacer(modifier = Modifier.height(6.dp))
 
                 Text(
-                    text = "from ${notif.sourceDeviceName.ifBlank { "Phone B" }}",
+                    text = "from ${notif.sourceDeviceName.ifBlank { "Paired Phone" }}",
                     style = BridgeMonoSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
                 )
@@ -483,7 +483,7 @@ private fun PerAppSyncRulesSheet(
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "Turn off syncing for noisy apps on Phone B. Changes apply immediately across your paired phones.",
+                text = "Turn off syncing for noisy apps on your sending device. Changes apply immediately across your linked phones.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -491,7 +491,7 @@ private fun PerAppSyncRulesSheet(
 
             if (appRules.isEmpty()) {
                 Text(
-                    text = "Apps appear here automatically as Phone B receives notifications.",
+                    text = "Apps appear here automatically as notifications sync from your sending phone.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(vertical = 20.dp),

@@ -72,4 +72,15 @@ object BridgeCrypto {
 
     fun verifyKeyCheckToken(token: String, key: SecretKey): Boolean =
         decrypt(token, key) == KEY_CHECK_PLAINTEXT
+
+    fun generateStrongPassphrase(): String {
+        val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"
+        return (0 until 4).joinToString("-") {
+            buildString(5) {
+                repeat(5) {
+                    append(alphabet[secureRandom.nextInt(alphabet.length)])
+                }
+            }
+        }
+    }
 }

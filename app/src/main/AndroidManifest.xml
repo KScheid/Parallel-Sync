@@ -57,7 +57,7 @@
             </intent-filter>
         </service>
 
-        <!-- Automatic incoming SMS receiver for encrypted Phone B -> Phone A relay -->
+        <!-- Automatic incoming SMS receiver for encrypted two-device relay -->
         <receiver
             android:name=".sync.SmsRelayReceiver"
             android:exported="true"

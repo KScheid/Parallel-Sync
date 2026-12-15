@@ -510,7 +510,7 @@ private fun ChatThreadCard(
                         }
                         if (thread.pendingReplyCount > 0L) {
                             StatusPill(
-                                label = "Sending via Phone B",
+                                label = "Sending via SIM",
                                 containerColor = MaterialTheme.colorScheme.tertiaryContainer,
                                 contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
                             )
@@ -838,8 +838,8 @@ private fun EncryptedChatBubble(
                     )
                     if (isOutgoing) {
                         val (icon, desc) = when (message.parsedDispatchStatus) {
-                            DispatchStatus.DISPATCHED -> Icons.Filled.DoneAll to "Sent by Phone B"
-                            DispatchStatus.PENDING_DISPATCH -> Icons.Filled.Schedule to "Sending via Phone B"
+                            DispatchStatus.DISPATCHED -> Icons.Filled.DoneAll to "Sent by paired phone"
+                            DispatchStatus.PENDING_DISPATCH -> Icons.Filled.Schedule to "Sending via paired phone"
                             DispatchStatus.FAILED -> Icons.Filled.ErrorOutline to "Send failed"
                             DispatchStatus.SYNCED -> Icons.Filled.Check to "Synced"
                         }
@@ -899,7 +899,7 @@ private fun NewRemoteSmsSheet(
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "Start a text conversation with any phone number. Your message is encrypted over the network and sent via Phone B's SIM.",
+                text = "Start a text conversation with any phone number. Your message is encrypted over the network and sent via your paired phone's SIM.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -984,7 +984,7 @@ private fun NewRemoteSmsSheet(
             ) {
                 Icon(Icons.AutoMirrored.Filled.Send, null, Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("Send Encrypted SMS via Phone B")
+                Text("Send Encrypted SMS")
             }
         }
     }

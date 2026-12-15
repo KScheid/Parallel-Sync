@@ -416,7 +416,7 @@ class BridgeLineRepository(
             require(isValidFirestoreId(sourceDeviceId)) { "Invalid source device ID." }
             require(isValidFirestoreId(threadId)) { "Invalid thread ID." }
 
-            val cleanDeviceName = sourceDeviceName.trim().take(60).ifEmpty { "Phone B" }
+            val cleanDeviceName = sourceDeviceName.trim().take(60).ifEmpty { "Linked Device" }
             val threadRef = userDoc(uid).collection("threads").document(threadId)
             val messageRef = threadRef.collection("messages").document()
             val existingThread = threadRef.get().await()
@@ -505,7 +505,7 @@ class BridgeLineRepository(
             require(isValidFirestoreId(sourceDeviceId)) { "Invalid source device ID." }
             require(isValidFirestoreId(threadId)) { "Invalid thread ID." }
 
-            val cleanDeviceName = sourceDeviceName.trim().take(60).ifEmpty { "Phone A" }
+            val cleanDeviceName = sourceDeviceName.trim().take(60).ifEmpty { "This Device" }
             val cleanTarget = targetDeviceId.trim().take(128)
             val threadRef = userDoc(uid).collection("threads").document(threadId)
             val messageRef = threadRef.collection("messages").document()
@@ -732,7 +732,7 @@ class BridgeLineRepository(
             val uid = requireUserId(userId)
             val cleanPkg = packageName.trim().take(160)
             val cleanApp = appName.trim().take(80).ifEmpty { cleanPkg.take(80) }
-            val cleanDevice = sourceDeviceName.trim().take(60).ifEmpty { "Phone B" }
+            val cleanDevice = sourceDeviceName.trim().take(60).ifEmpty { "Linked Device" }
             require(cleanPkg.isNotEmpty()) { "Package name required." }
             require(encryptedTitle.length in 1..1024) { "Encrypted title out of bounds." }
             require(encryptedBody.length in 1..4096) { "Encrypted body out of bounds." }
@@ -909,7 +909,7 @@ class BridgeLineRepository(
             val uid = requireUserId(userId)
             require(isValidFirestoreId(targetDeviceId)) { "Invalid target device ID." }
             require(isValidFirestoreId(sourceDeviceId)) { "Invalid source device ID." }
-            val cleanSource = sourceDeviceName.trim().take(60).ifEmpty { "Phone A" }
+            val cleanSource = sourceDeviceName.trim().take(60).ifEmpty { "This Device" }
             val docRef = userDoc(uid).collection("remoteCommands").document()
             docRef.set(
                 mapOf(

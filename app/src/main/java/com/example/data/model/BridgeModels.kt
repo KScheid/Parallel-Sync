@@ -14,14 +14,14 @@ sealed interface UiState<out T> {
 
 enum class SyncMode(val title: String, val shortLabel: String, val description: String) {
     SEND_ONLY(
-        title = "Bridge / Send Only (Phone B)",
+        title = "Send Only (Relay Host)",
         shortLabel = "Send Only",
-        description = "Auto-forwards incoming SMS & app notifications encrypted to the cloud, sends remote SMS replies, and executes remote commands."
+        description = "Auto-forwards incoming SMS & app notifications encrypted to the cloud, sends remote SMS replies via SIM, and executes remote commands."
     ),
     RECEIVE_ONLY(
-        title = "Controller / Receive Only (Phone A)",
+        title = "Receive Only (Controller)",
         shortLabel = "Receive Only",
-        description = "Reads encrypted SMS chats & app notifications from anywhere, sends replies through Phone B, and controls Phone B remotely."
+        description = "Reads encrypted SMS chats & app notifications from anywhere, sends replies through a linked device, and controls it remotely."
     ),
     TWO_WAY(
         title = "Two-Way Sync",
@@ -53,7 +53,7 @@ enum class MessageDirection {
 
 enum class DispatchStatus(val label: String) {
     SYNCED("Synced"),
-    PENDING_DISPATCH("Sending via Phone B..."),
+    PENDING_DISPATCH("Sending via SIM..."),
     DISPATCHED("Sent"),
     FAILED("Send Failed");
 
@@ -76,11 +76,11 @@ enum class RingerModeState(val label: String) {
 }
 
 enum class RemoteCommandType(val label: String, val description: String) {
-    SYNC_SMS_INBOX("Import Recent SMS", "Pull recent texts from Phone B's SMS inbox"),
-    PING_RING("Ring Phone B", "Play an audible chime on Phone B to locate it"),
-    SET_RINGER_NORMAL("Ringer: Normal", "Switch Phone B ringer to Normal"),
-    SET_RINGER_VIBRATE("Ringer: Vibrate", "Switch Phone B ringer to Vibrate"),
-    SET_RINGER_SILENT("Ringer: Silent", "Mute Phone B ringer"),
+    SYNC_SMS_INBOX("Import Recent SMS", "Pull recent texts from the linked device's SMS inbox"),
+    PING_RING("Ring Device", "Play an audible chime on the linked device to locate it"),
+    SET_RINGER_NORMAL("Ringer: Normal", "Switch the linked device's ringer to Normal"),
+    SET_RINGER_VIBRATE("Ringer: Vibrate", "Switch the linked device's ringer to Vibrate"),
+    SET_RINGER_SILENT("Ringer: Silent", "Mute the linked device's ringer"),
     REFRESH_STATUS("Refresh Telemetry", "Update battery, network & ringer status now");
 
     companion object {

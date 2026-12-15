@@ -63,8 +63,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.auth.EncryptionKeyInputSection
+import com.example.auth.PasswordSaveOutcome
 import com.example.auth.authStateFlow
+import com.example.auth.saveEncryptionKeyToPasswordManager
 import com.example.auth.signOutFromBridgeLine
+import kotlinx.coroutines.launch
 import com.example.data.BridgeLineRepository
 import com.example.data.LocalDevicePreferences
 import com.example.data.model.ThemeMode
@@ -364,13 +368,16 @@ private fun AuthenticatedBridgeLineApp(
         }
     }
 
+    val accountLabel = userEmail?.takeIf { it.isNotBlank() } ?: "Parallel Encryption Key"
+
     if (showSetupWizard || showEditDeviceDialog) {
         DeviceSetupDialog(
             initialSettings = localSettings,
+            accountLabel = accountLabel,
             hasExistingCloudVault = vaultConfig != null,
             canDismiss = showEditDeviceDialog,
             onDismiss = { showEditDeviceDialog = false },
-            onSave = { name, mode, alerts, smsSync, notifSync, pass, startSync ->
+            onSave = { name, mode, alerts, smsSync, notifSync, pass, startSync, saveToPasswordManager ->
                 viewModel.saveDeviceConfiguration(
                     context = context,
                     deviceName = name,
@@ -382,6 +389,13 @@ private fun AuthenticatedBridgeLineApp(
                     startLiveSyncNow = startSync,
                 )
                 showEditDeviceDialog = false
+                if (saveToPasswordManager && pass.length >= 6) {
+                    scope.launch {
+                        if (saveEncryptionKeyToPasswordManager(context, accountLabel, pass) is PasswordSaveOutcome.Saved) {
+                            viewModel.showMessage("Encryption key saved to your password manager")
+                        }
+                    }
+                }
             },
         )
     }
@@ -389,6 +403,7 @@ private fun AuthenticatedBridgeLineApp(
     if (showPassphraseDialog) {
         PassphraseUnlockDialog(
             initialPassphrase = localSettings.e2eePassphrase,
+            accountLabel = accountLabel,
             hasExistingCloudVault = vaultConfig != null,
             onDismiss = { showPassphraseDialog = false },
             onSave = { pass ->
@@ -435,12 +450,12 @@ private fun DestinationIconWithBadge(
 @Composable
 private fun PassphraseUnlockDialog(
     initialPassphrase: String,
+    accountLabel: String,
     hasExistingCloudVault: Boolean,
     onDismiss: () -> Unit,
     onSave: (String) -> Unit,
 ) {
     var passphrase by remember(initialPassphrase) { mutableStateOf(initialPassphrase) }
-    var visible by remember { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -449,32 +464,22 @@ private fun PassphraseUnlockDialog(
             Column {
                 Text(
                     text = if (hasExistingCloudVault) {
-                        "Enter the shared passphrase from your other phone to decrypt messages and notifications."
+                        "Fill from your password manager or enter the shared key from your other phone."
                     } else {
-                        "Choose a passphrase (min 6 characters) to end-to-end encrypt all synced texts and notifications."
+                        "Generate or enter a passphrase (min 6 characters) to end-to-end encrypt all synced texts and notifications."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Spacer(modifier = Modifier.height(12.dp))
-                OutlinedTextField(
-                    value = passphrase,
-                    onValueChange = { if (it.length <= 128) passphrase = it },
-                    label = { Text("Passphrase") },
-                    singleLine = true,
-                    visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
-                    trailingIcon = {
-                        IconButton(onClick = { visible = !visible }) {
-                            Icon(
-                                imageVector = if (visible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
-                                contentDescription = "Toggle visibility",
-                            )
-                        }
-                    },
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("unlock_passphrase_input"),
+                EncryptionKeyInputSection(
+                    passphrase = passphrase,
+                    onPassphraseChange = { passphrase = it },
+                    accountLabel = accountLabel,
+                    hasExistingCloudVault = hasExistingCloudVault,
+                    offerSaveOnSubmit = null,
+                    onOfferSaveOnSubmitChange = null,
+                    fieldTestTag = "unlock_passphrase_input",
                 )
             }
         },

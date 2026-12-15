@@ -55,6 +55,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.auth.EncryptionKeyInputSection
 import com.example.data.LocalDeviceSettings
 import com.example.data.model.SyncMode
 import com.example.sync.BridgeNotificationHelper
@@ -64,6 +65,7 @@ import com.example.sync.DeviceTelemetryHelper
 @Composable
 fun DeviceSetupDialog(
     initialSettings: LocalDeviceSettings,
+    accountLabel: String,
     hasExistingCloudVault: Boolean,
     canDismiss: Boolean,
     onDismiss: () -> Unit,
@@ -75,6 +77,7 @@ fun DeviceSetupDialog(
         notifSyncEnabled: Boolean,
         e2eePassphrase: String,
         startLiveSync: Boolean,
+        saveToPasswordManager: Boolean,
     ) -> Unit,
 ) {
     val context = LocalContext.current
@@ -84,7 +87,7 @@ fun DeviceSetupDialog(
     var smsSyncEnabled by remember(initialSettings) { mutableStateOf(initialSettings.smsSyncEnabled) }
     var notifSyncEnabled by remember(initialSettings) { mutableStateOf(initialSettings.notifSyncEnabled) }
     var passphrase by remember(initialSettings) { mutableStateOf(initialSettings.e2eePassphrase) }
-    var showPassphrase by remember { mutableStateOf(false) }
+    var offerSaveToPasswordManager by remember(hasExistingCloudVault) { mutableStateOf(!hasExistingCloudVault) }
     var startLiveSync by remember(initialSettings) { mutableStateOf(true) }
 
     var hasNotifPerm by remember { mutableStateOf(BridgeNotificationHelper.canPostNotifications(context)) }
@@ -151,7 +154,7 @@ fun DeviceSetupDialog(
                     value = deviceName,
                     onValueChange = { if (it.length <= 60) deviceName = it },
                     label = { Text("Device Label") },
-                    placeholder = { Text("e.g., Phone A (Daily) or Phone B (Bridge)") },
+                    placeholder = { Text("e.g., Daily Carry or Desk Phone") },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
@@ -165,7 +168,7 @@ fun DeviceSetupDialog(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    listOf("Phone A (Controller)", "Phone B (Bridge)", "Work Phone").forEach { preset ->
+                    listOf("Daily Carry", "Primary SIM", "Work Phone").forEach { preset ->
                         FilterChip(
                             selected = deviceName == preset,
                             onClick = { deviceName = preset },
@@ -177,39 +180,28 @@ fun DeviceSetupDialog(
                 Spacer(modifier = Modifier.height(16.dp))
 
                 Text(
-                    text = "End-to-End Encryption Passphrase",
+                    text = "End-to-End Encryption Key",
                     style = MaterialTheme.typography.titleSmall,
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = if (hasExistingCloudVault) {
-                        "Enter the exact same passphrase you created on your other phone to decrypt texts and notifications."
+                        "Fill from your password manager or enter the exact key used on your other phone."
                     } else {
-                        "Create a passphrase (min 6 chars). It stays on-device and encrypts all synced texts & notifications over the network."
+                        "Generate or enter a passphrase (min 6 chars) and save it to your password manager for easy setup on your other phone."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Spacer(modifier = Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = passphrase,
-                    onValueChange = { if (it.length <= 128) passphrase = it },
-                    label = { Text("Sync Passphrase") },
-                    leadingIcon = { Icon(Icons.Filled.EnhancedEncryption, null) },
-                    trailingIcon = {
-                        IconButton(onClick = { showPassphrase = !showPassphrase }) {
-                            Icon(
-                                imageVector = if (showPassphrase) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
-                                contentDescription = "Toggle passphrase visibility",
-                            )
-                        }
-                    },
-                    visualTransformation = if (showPassphrase) VisualTransformation.None else PasswordVisualTransformation(),
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("e2ee_passphrase_input"),
+                EncryptionKeyInputSection(
+                    passphrase = passphrase,
+                    onPassphraseChange = { passphrase = it },
+                    accountLabel = accountLabel,
+                    hasExistingCloudVault = hasExistingCloudVault,
+                    offerSaveOnSubmit = offerSaveToPasswordManager,
+                    onOfferSaveOnSubmitChange = { offerSaveToPasswordManager = it },
+                    fieldTestTag = "e2ee_passphrase_input",
                 )
 
                 Spacer(modifier = Modifier.height(18.dp))
@@ -315,7 +307,7 @@ fun DeviceSetupDialog(
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text("Automatic SMS Sync & Remote Sending", style = MaterialTheme.typography.titleSmall)
                                     Text(
-                                        "Relay incoming SMS & send replies from Phone A via carrier",
+                                        "Relay incoming SMS & send remote replies via this device's SIM",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -433,6 +425,7 @@ fun DeviceSetupDialog(
                                 notifSyncEnabled,
                                 passphrase.trim(),
                                 startLiveSync,
+                                offerSaveToPasswordManager && !hasExistingCloudVault,
                             )
                         },
                         enabled = deviceName.isNotBlank() && passphrase.trim().length >= 6,
