@@ -91,12 +91,6 @@ class BridgeLineViewModel(
         }
     }
 
-    init {
-        viewModelScope.launch {
-            preferences.ensureDeviceId()
-        }
-    }
-
     val vaultConfigState: StateFlow<VaultConfig?> = repository.observeVaultConfig(currentUserId)
         .catch { error ->
             val firestoreError = generateSequence(error) { it.cause }

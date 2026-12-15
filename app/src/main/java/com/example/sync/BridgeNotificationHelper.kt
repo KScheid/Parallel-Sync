@@ -35,7 +35,7 @@ object BridgeNotificationHelper {
 
         val syncChannel = NotificationChannel(
             CHANNEL_SYNC_STATUS,
-            "BridgeLine Live Sync",
+            "Parallel Live Sync",
             NotificationManager.IMPORTANCE_LOW
         ).apply {
             description = "Persistent status while encrypted SMS & notification sync is active."
@@ -90,7 +90,7 @@ object BridgeNotificationHelper {
         val lockLabel = if (e2eeUnlocked) "AES-256 Encrypted" else "Passphrase Locked"
         return NotificationCompat.Builder(context, CHANNEL_SYNC_STATUS)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("BridgeLine Active — $deviceName")
+            .setContentTitle("Parallel Active — $deviceName")
             .setContentText("$syncModeLabel • $lockLabel")
             .setOngoing(true)
             .setSilent(true)

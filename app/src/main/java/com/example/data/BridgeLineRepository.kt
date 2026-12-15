@@ -45,7 +45,7 @@ class BridgeLineRepository(
 
     private fun requireUserId(expectedUserId: String? = null): String {
         val uid = auth.currentUser?.uid?.takeIf { it.isNotBlank() }
-            ?: throw IllegalStateException("User must be signed in with Google before accessing BridgeLine.")
+            ?: throw IllegalStateException("User must be signed in with Google before accessing Parallel.")
         if (expectedUserId != null) {
             check(uid == expectedUserId) { "Signed-in user changed; refusing cross-user operation." }
         }

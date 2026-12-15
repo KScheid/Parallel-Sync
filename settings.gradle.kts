@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "BridgeLine"
+rootProject.name = "Parallel"
 
 include(":app")

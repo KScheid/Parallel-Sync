@@ -766,7 +766,7 @@ private fun PhoneNumberChatScreen(
         AlertDialog(
             onDismissRequest = { showDeleteConfirm = false },
             title = { Text("Delete chat?") },
-            text = { Text("This deletes the synced conversation for $displayName (${thread.phoneNumber}) from BridgeLine.") },
+            text = { Text("This deletes the synced conversation for $displayName (${thread.phoneNumber}) from Parallel.") },
             confirmButton = {
                 TextButton(
                     onClick = {

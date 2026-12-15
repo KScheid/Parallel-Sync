@@ -134,7 +134,7 @@ fun DeviceSetupDialog(
                     .padding(22.dp),
             ) {
                 Text(
-                    text = if (canDismiss) "Configure This Phone" else "Set Up BridgeLine",
+                    text = if (canDismiss) "Configure This Phone" else "Set Up Parallel",
                     style = MaterialTheme.typography.headlineSmall,
                     color = MaterialTheme.colorScheme.onSurface,
                 )

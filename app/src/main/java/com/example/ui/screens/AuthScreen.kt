@@ -122,7 +122,7 @@ fun AuthScreen(
                 ) {
                     Image(
                         painter = painterResource(id = R.drawable.img_bridgeline_icon),
-                        contentDescription = "BridgeLine logo",
+                        contentDescription = "Parallel logo",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),
                     )
