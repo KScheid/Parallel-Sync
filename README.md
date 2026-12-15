@@ -21,7 +21,7 @@ Serverless, end-to-end encrypted two-phone SMS chat, per-app notification histor
 
 Because direct SMS reading/sending permissions are restricted from standard Google Play distribution, install Parallel by sideloading the APK from **Releases** (or tracking this repo with **Obtainium**):
 
-1. Download `Parallel-debug.apk` from the **Releases** page (or tap **Get it on Obtainium** above).
+1. Download the newest `Parallel-v<version>.apk` from the **Releases** page (or tap **Get it on Obtainium** above).
 2. Install the APK on both phones.
 3. Sign in with the same **Google account** on both phones.
 4. On the first phone, generate or enter an encryption key (and save it to your password manager). On the second phone, fill the exact same key from your password manager.
@@ -29,7 +29,9 @@ Because direct SMS reading/sending permissions are restricted from standard Goog
 
 ## Building APKs on GitHub Actions
 
-This repository includes `.github/workflows/build-apk.yml`, which compiles `Parallel-debug.apk` and publishes it to **Releases** automatically.
+This repository includes `.github/workflows/build-apk.yml`, which builds the APK and publishes a new numbered release (`v1.0.<run number>`) on every push to `main`. Release notes are made from the commit messages since the previous release.
+
+To build by hand, use **Actions → Build Parallel APK → Run workflow**. Don't use **Re-run jobs** on an old run: it rebuilds that run's old code.
 
 Before running the workflow, add these two **Repository Secrets** in **Settings → Secrets and variables → Actions**:
 
