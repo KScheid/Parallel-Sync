@@ -1,0 +1,354 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Hardened Global Primitives ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    // --- Entity Validation Blueprints ---
+    function isValidVaultConfig(data) {
+      return data.keyCheckCiphertext is string && data.keyCheckCiphertext.size() >= 1 && data.keyCheckCiphertext.size() <= 512 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidDeviceProfile(data) {
+      return data.name is string && data.name.size() >= 1 && data.name.size() <= 60 &&
+             data.syncMode in ['SEND_ONLY', 'RECEIVE_ONLY', 'TWO_WAY'] &&
+             data.alertsEnabled is bool &&
+             data.smsSyncEnabled is bool &&
+             data.notifSyncEnabled is bool &&
+             data.liveSyncActive is bool &&
+             data.platformModel is string && data.platformModel.size() >= 1 && data.platformModel.size() <= 80 &&
+             data.batteryPercent is int && data.batteryPercent >= -1 && data.batteryPercent <= 100 &&
+             data.charging is bool &&
+             data.ringerMode in ['NORMAL', 'VIBRATE', 'SILENT', 'UNKNOWN'] &&
+             data.networkType is string && data.networkType.size() <= 32 &&
+             isValidTimestamp(data.lastSeenAt) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidMessageThread(data) {
+      return data.phoneNumber is string && data.phoneNumber.size() >= 1 && data.phoneNumber.size() <= 32 &&
+             data.encryptedContactName is string && data.encryptedContactName.size() >= 1 && data.encryptedContactName.size() <= 512 &&
+             data.encryptedLastPreview is string && data.encryptedLastPreview.size() >= 1 && data.encryptedLastPreview.size() <= 2048 &&
+             data.lastMessageDirection in ['INCOMING_SMS', 'OUTGOING_REPLY'] &&
+             isValidId(data.lastSenderDeviceId) &&
+             data.lastSenderDeviceName is string && data.lastSenderDeviceName.size() >= 1 && data.lastSenderDeviceName.size() <= 60 &&
+             data.unreadCount is int && data.unreadCount >= 0 && data.unreadCount <= 10000 &&
+             data.pendingReplyCount is int && data.pendingReplyCount >= 0 && data.pendingReplyCount <= 10000 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidSyncedMessage(data) {
+      return data.encryptedBody is string && data.encryptedBody.size() >= 1 && data.encryptedBody.size() <= 6000 &&
+             data.direction in ['INCOMING_SMS', 'OUTGOING_REPLY'] &&
+             isValidId(data.sourceDeviceId) &&
+             data.sourceDeviceName is string && data.sourceDeviceName.size() >= 1 && data.sourceDeviceName.size() <= 60 &&
+             data.targetDeviceId is string && data.targetDeviceId.size() <= 128 &&
+             data.dispatchStatus in ['SYNCED', 'PENDING_DISPATCH', 'DISPATCHED', 'FAILED'] &&
+             data.statusNote is string && data.statusNote.size() <= 240 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidSyncedNotification(data) {
+      return data.packageName is string && data.packageName.size() >= 1 && data.packageName.size() <= 160 &&
+             data.appName is string && data.appName.size() >= 1 && data.appName.size() <= 80 &&
+             data.encryptedTitle is string && data.encryptedTitle.size() >= 1 && data.encryptedTitle.size() <= 1024 &&
+             data.encryptedBody is string && data.encryptedBody.size() >= 1 && data.encryptedBody.size() <= 4096 &&
+             isValidId(data.sourceDeviceId) &&
+             data.sourceDeviceName is string && data.sourceDeviceName.size() >= 1 && data.sourceDeviceName.size() <= 60 &&
+             data.read is bool &&
+             isValidTimestamp(data.postedAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAppSyncRule(data) {
+      return data.packageName is string && data.packageName.size() >= 1 && data.packageName.size() <= 160 &&
+             data.appName is string && data.appName.size() >= 1 && data.appName.size() <= 80 &&
+             data.syncEnabled is bool &&
+             data.notificationCount is int && data.notificationCount >= 0 && data.notificationCount <= 1000000 &&
+             isValidTimestamp(data.lastNotifiedAt) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidRemoteCommand(data) {
+      return isValidId(data.targetDeviceId) &&
+             isValidId(data.sourceDeviceId) &&
+             data.sourceDeviceName is string && data.sourceDeviceName.size() >= 1 && data.sourceDeviceName.size() <= 60 &&
+             data.commandType in ['SYNC_SMS_INBOX', 'PING_RING', 'SET_RINGER_NORMAL', 'SET_RINGER_VIBRATE', 'SET_RINGER_SILENT', 'REFRESH_STATUS'] &&
+             data.status in ['PENDING', 'EXECUTED', 'FAILED'] &&
+             data.resultMessage is string && data.resultMessage.size() <= 240 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    // --- Collection Rules (Strictly Owner-Scoped under /users/{userId}) ---
+
+    match /users/{userId}/vault/{vaultDocId} {
+      allow get: if isOwner(userId) && vaultDocId == 'config';
+
+      allow create: if isOwner(userId) &&
+                       vaultDocId == 'config' &&
+                       incoming().keys().hasAll(['keyCheckCiphertext', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['keyCheckCiphertext', 'createdAt', 'updatedAt']) &&
+                       isValidVaultConfig(incoming());
+
+      allow update: if isOwner(userId) &&
+                       vaultDocId == 'config' &&
+                       isValidVaultConfig(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['keyCheckCiphertext', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && vaultDocId == 'config';
+    }
+
+    match /users/{userId}/devices/{deviceId} {
+      allow get: if isOwner(userId) && isValidId(deviceId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(deviceId) &&
+                       incoming().keys().hasAll([
+                         'name', 'syncMode', 'alertsEnabled', 'smsSyncEnabled', 'notifSyncEnabled',
+                         'liveSyncActive', 'platformModel', 'batteryPercent', 'charging',
+                         'ringerMode', 'networkType', 'lastSeenAt', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'name', 'syncMode', 'alertsEnabled', 'smsSyncEnabled', 'notifSyncEnabled',
+                         'liveSyncActive', 'platformModel', 'batteryPercent', 'charging',
+                         'ringerMode', 'networkType', 'lastSeenAt', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidDeviceProfile(incoming());
+
+      allow update: if isOwner(userId) &&
+                       isValidId(deviceId) &&
+                       isValidDeviceProfile(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         // Action: Update device config & telemetry
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'name', 'syncMode', 'alertsEnabled', 'smsSyncEnabled', 'notifSyncEnabled',
+                           'liveSyncActive', 'platformModel', 'batteryPercent', 'charging',
+                           'ringerMode', 'networkType', 'lastSeenAt', 'updatedAt'
+                         ]) ||
+                         // Action: Telemetry heartbeat
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'liveSyncActive', 'batteryPercent', 'charging', 'ringerMode',
+                           'networkType', 'lastSeenAt', 'updatedAt'
+                         ])
+                       );
+
+      allow delete: if isOwner(userId) && isValidId(deviceId);
+    }
+
+    match /users/{userId}/threads/{threadId} {
+      allow get: if isOwner(userId) && isValidId(threadId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(threadId) &&
+                       incoming().keys().hasAll([
+                         'phoneNumber', 'encryptedContactName', 'encryptedLastPreview',
+                         'lastMessageDirection', 'lastSenderDeviceId', 'lastSenderDeviceName',
+                         'unreadCount', 'pendingReplyCount', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'phoneNumber', 'encryptedContactName', 'encryptedLastPreview',
+                         'lastMessageDirection', 'lastSenderDeviceId', 'lastSenderDeviceName',
+                         'unreadCount', 'pendingReplyCount', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidMessageThread(incoming());
+
+      allow update: if isOwner(userId) &&
+                       isValidId(threadId) &&
+                       isValidMessageThread(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         // Action: Append incoming SMS or outgoing reply summary
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'phoneNumber', 'encryptedContactName', 'encryptedLastPreview',
+                           'lastMessageDirection', 'lastSenderDeviceId', 'lastSenderDeviceName',
+                           'unreadCount', 'pendingReplyCount', 'updatedAt'
+                         ]) ||
+                         // Action: Mark thread read
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'unreadCount', 'updatedAt'
+                         ]) ||
+                         // Action: Update pending reply count after carrier dispatch
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'pendingReplyCount', 'updatedAt'
+                         ])
+                       );
+
+      allow delete: if isOwner(userId) && isValidId(threadId);
+
+      match /messages/{messageId} {
+        allow get: if isOwner(userId) && isValidId(threadId) && isValidId(messageId);
+        allow list: if isOwner(userId) && isValidId(threadId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(threadId) &&
+                         isValidId(messageId) &&
+                         incoming().keys().hasAll([
+                           'encryptedBody', 'direction', 'sourceDeviceId', 'sourceDeviceName',
+                           'targetDeviceId', 'dispatchStatus', 'statusNote', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'encryptedBody', 'direction', 'sourceDeviceId', 'sourceDeviceName',
+                           'targetDeviceId', 'dispatchStatus', 'statusNote', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidSyncedMessage(incoming()) &&
+                         existsAfter(/databases/$(database)/documents/users/$(userId)/threads/$(threadId));
+
+        allow update: if isOwner(userId) &&
+                         isValidId(threadId) &&
+                         isValidId(messageId) &&
+                         isValidSyncedMessage(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().encryptedBody == existing().encryptedBody &&
+                         incoming().direction == existing().direction &&
+                         incoming().sourceDeviceId == existing().sourceDeviceId &&
+                         incoming().sourceDeviceName == existing().sourceDeviceName &&
+                         // Terminal state lock: once DISPATCHED, cannot be mutated again
+                         existing().dispatchStatus != 'DISPATCHED' &&
+                         // Action: Update carrier SMS dispatch status
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'dispatchStatus', 'statusNote', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(threadId) && isValidId(messageId);
+      }
+    }
+
+    match /users/{userId}/notifications/{notifId} {
+      allow get: if isOwner(userId) && isValidId(notifId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(notifId) &&
+                       incoming().keys().hasAll([
+                         'packageName', 'appName', 'encryptedTitle', 'encryptedBody',
+                         'sourceDeviceId', 'sourceDeviceName', 'read', 'postedAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'packageName', 'appName', 'encryptedTitle', 'encryptedBody',
+                         'sourceDeviceId', 'sourceDeviceName', 'read', 'postedAt', 'updatedAt'
+                       ]) &&
+                       isValidSyncedNotification(incoming());
+
+      allow update: if isOwner(userId) &&
+                       isValidId(notifId) &&
+                       isValidSyncedNotification(incoming()) &&
+                       incoming().postedAt == existing().postedAt &&
+                       incoming().packageName == existing().packageName &&
+                       incoming().sourceDeviceId == existing().sourceDeviceId &&
+                       // Action: Mark notification read
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'read', 'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(notifId);
+    }
+
+    match /users/{userId}/appSyncRules/{ruleId} {
+      allow get: if isOwner(userId) && isValidId(ruleId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(ruleId) &&
+                       incoming().keys().hasAll([
+                         'packageName', 'appName', 'syncEnabled', 'notificationCount',
+                         'lastNotifiedAt', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'packageName', 'appName', 'syncEnabled', 'notificationCount',
+                         'lastNotifiedAt', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidAppSyncRule(incoming());
+
+      allow update: if isOwner(userId) &&
+                       isValidId(ruleId) &&
+                       isValidAppSyncRule(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().packageName == existing().packageName &&
+                       (
+                         // Action: Toggle per-app notification sync ON/OFF
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'syncEnabled', 'updatedAt'
+                         ]) ||
+                         // Action: Increment synced notification count & refresh app name
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'appName', 'notificationCount', 'lastNotifiedAt', 'updatedAt'
+                         ])
+                       );
+
+      allow delete: if isOwner(userId) && isValidId(ruleId);
+    }
+
+    match /users/{userId}/remoteCommands/{commandId} {
+      allow get: if isOwner(userId) && isValidId(commandId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(commandId) &&
+                       incoming().keys().hasAll([
+                         'targetDeviceId', 'sourceDeviceId', 'sourceDeviceName',
+                         'commandType', 'status', 'resultMessage', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'targetDeviceId', 'sourceDeviceId', 'sourceDeviceName',
+                         'commandType', 'status', 'resultMessage', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().status == 'PENDING' &&
+                       isValidRemoteCommand(incoming());
+
+      allow update: if isOwner(userId) &&
+                       isValidId(commandId) &&
+                       isValidRemoteCommand(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().targetDeviceId == existing().targetDeviceId &&
+                       incoming().sourceDeviceId == existing().sourceDeviceId &&
+                       incoming().commandType == existing().commandType &&
+                       // Terminal state lock: only PENDING commands can transition to EXECUTED/FAILED
+                       existing().status == 'PENDING' &&
+                       incoming().status in ['EXECUTED', 'FAILED'] &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'status', 'resultMessage', 'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(commandId);
+    }
+  }
+}

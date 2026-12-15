@@ -1,0 +1,193 @@
+package com.example.sync
+
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import com.example.MainActivity
+import com.example.R
+
+object BridgeNotificationHelper {
+
+    const val CHANNEL_SYNC_STATUS = "bridgeline_sync_status"
+    const val CHANNEL_MESSAGES = "bridgeline_messages"
+    const val CHANNEL_APP_NOTIFS = "bridgeline_app_notifications"
+
+    const val FOREGROUND_NOTIFICATION_ID = 1001
+    const val EXTRA_OPEN_TAB = "extra_open_tab"
+    const val EXTRA_THREAD_ID = "extra_thread_id"
+
+    const val TAB_MESSAGES = "messages"
+    const val TAB_NOTIFICATIONS = "notifications"
+    const val TAB_REMOTE = "remote"
+
+    fun ensureChannels(context: Context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+
+        val syncChannel = NotificationChannel(
+            CHANNEL_SYNC_STATUS,
+            "BridgeLine Live Sync",
+            NotificationManager.IMPORTANCE_LOW
+        ).apply {
+            description = "Persistent status while encrypted SMS & notification sync is active."
+            setShowBadge(false)
+        }
+
+        val msgChannel = NotificationChannel(
+            CHANNEL_MESSAGES,
+            "Encrypted SMS Messages",
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = "Instant alerts when your paired phone receives a text message."
+            enableVibration(true)
+            vibrationPattern = longArrayOf(0L, 180L, 120L, 180L)
+            lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+        }
+
+        val appNotifChannel = NotificationChannel(
+            CHANNEL_APP_NOTIFS,
+            "Synced App Notifications",
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = "Notifications mirrored from apps on your paired phone."
+            enableVibration(true)
+            vibrationPattern = longArrayOf(0L, 140L)
+            lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+        }
+
+        manager.createNotificationChannel(syncChannel)
+        manager.createNotificationChannel(msgChannel)
+        manager.createNotificationChannel(appNotifChannel)
+    }
+
+    fun buildForegroundNotification(
+        context: Context,
+        deviceName: String,
+        syncModeLabel: String,
+        e2eeUnlocked: Boolean,
+    ): Notification {
+        ensureChannels(context)
+        val openIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_OPEN_TAB, TAB_REMOTE)
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            0,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val lockLabel = if (e2eeUnlocked) "AES-256 Encrypted" else "Passphrase Locked"
+        return NotificationCompat.Builder(context, CHANNEL_SYNC_STATUS)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle("BridgeLine Active — $deviceName")
+            .setContentText("$syncModeLabel • $lockLabel")
+            .setOngoing(true)
+            .setSilent(true)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setContentIntent(pendingIntent)
+            .build()
+    }
+
+    fun postSmsNotification(
+        context: Context,
+        threadId: String,
+        title: String,
+        preview: String,
+    ) {
+        if (!canPostNotifications(context)) return
+        ensureChannels(context)
+
+        val openIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_OPEN_TAB, TAB_MESSAGES)
+            putExtra(EXTRA_THREAD_ID, threadId)
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            threadId.hashCode(),
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val notification = NotificationCompat.Builder(context, CHANNEL_MESSAGES)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(title)
+            .setContentText(preview)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(preview))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setAutoCancel(true)
+            .setDefaults(NotificationCompat.DEFAULT_ALL)
+            .setContentIntent(pendingIntent)
+            .build()
+
+        NotificationManagerCompat.from(context).notify(
+            3000 + (threadId.hashCode() and 0x7FFF),
+            notification
+        )
+    }
+
+    fun postMirroredAppNotification(
+        context: Context,
+        notifId: String,
+        appName: String,
+        sourceDeviceName: String,
+        title: String,
+        body: String,
+    ) {
+        if (!canPostNotifications(context)) return
+        ensureChannels(context)
+
+        val openIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_OPEN_TAB, TAB_NOTIFICATIONS)
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            notifId.hashCode(),
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val header = if (title.isNotBlank()) "$appName • $title" else "$appName on $sourceDeviceName"
+        val content = body.ifBlank { "Notification from $appName on $sourceDeviceName" }
+
+        val notification = NotificationCompat.Builder(context, CHANNEL_APP_NOTIFS)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(header)
+            .setContentText(content)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(content))
+            .setSubText("via $sourceDeviceName")
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .setContentIntent(pendingIntent)
+            .build()
+
+        NotificationManagerCompat.from(context).notify(
+            4000 + (notifId.hashCode() and 0x7FFF),
+            notification
+        )
+    }
+
+    fun canPostNotifications(context: Context): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+        } else {
+            NotificationManagerCompat.from(context).areNotificationsEnabled()
+        }
+    }
+}

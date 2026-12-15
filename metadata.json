@@ -1,0 +1,6 @@
+{
+  "name": "BridgeLine",
+  "description": "Serverless two-phone text message relay, reply queue, and instant incoming call alerts.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

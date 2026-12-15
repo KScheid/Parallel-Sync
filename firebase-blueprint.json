@@ -1,0 +1,184 @@
+{
+  "entities": {
+    "VaultConfig": {
+      "title": "VaultConfig",
+      "description": "Verification token encrypted with the user's E2EE passphrase so paired phones can confirm matching encryption keys without ever storing the passphrase in the cloud.",
+      "type": "object",
+      "properties": {
+        "keyCheckCiphertext": {
+          "type": "string",
+          "description": "AES-256-GCM ciphertext of a fixed verification constant."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server timestamp (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last vault config update (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": ["keyCheckCiphertext", "createdAt", "updatedAt"]
+    },
+    "DeviceProfile": {
+      "title": "DeviceProfile",
+      "description": "A paired phone linked to the user's BridgeLine account with configurable sync direction and live telemetry.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "syncMode": { "type": "string", "enum": ["SEND_ONLY", "RECEIVE_ONLY", "TWO_WAY"] },
+        "alertsEnabled": { "type": "boolean" },
+        "smsSyncEnabled": { "type": "boolean" },
+        "notifSyncEnabled": { "type": "boolean" },
+        "liveSyncActive": { "type": "boolean" },
+        "platformModel": { "type": "string" },
+        "batteryPercent": { "type": "integer" },
+        "charging": { "type": "boolean" },
+        "ringerMode": { "type": "string", "enum": ["NORMAL", "VIBRATE", "SILENT", "UNKNOWN"] },
+        "networkType": { "type": "string" },
+        "lastSeenAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "name", "syncMode", "alertsEnabled", "smsSyncEnabled", "notifSyncEnabled",
+        "liveSyncActive", "platformModel", "batteryPercent", "charging",
+        "ringerMode", "networkType", "lastSeenAt", "createdAt", "updatedAt"
+      ]
+    },
+    "MessageThread": {
+      "title": "MessageThread",
+      "description": "An E2EE-encrypted SMS conversation keyed by phone number.",
+      "type": "object",
+      "properties": {
+        "phoneNumber": { "type": "string" },
+        "encryptedContactName": { "type": "string" },
+        "encryptedLastPreview": { "type": "string" },
+        "lastMessageDirection": { "type": "string", "enum": ["INCOMING_SMS", "OUTGOING_REPLY"] },
+        "lastSenderDeviceId": { "type": "string" },
+        "lastSenderDeviceName": { "type": "string" },
+        "unreadCount": { "type": "integer" },
+        "pendingReplyCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "phoneNumber", "encryptedContactName", "encryptedLastPreview",
+        "lastMessageDirection", "lastSenderDeviceId", "lastSenderDeviceName",
+        "unreadCount", "pendingReplyCount", "createdAt", "updatedAt"
+      ]
+    },
+    "SyncedMessage": {
+      "title": "SyncedMessage",
+      "description": "An E2EE-encrypted incoming SMS or remote reply inside a phone-number chat thread.",
+      "type": "object",
+      "properties": {
+        "encryptedBody": { "type": "string" },
+        "direction": { "type": "string", "enum": ["INCOMING_SMS", "OUTGOING_REPLY"] },
+        "sourceDeviceId": { "type": "string" },
+        "sourceDeviceName": { "type": "string" },
+        "targetDeviceId": { "type": "string" },
+        "dispatchStatus": { "type": "string", "enum": ["SYNCED", "PENDING_DISPATCH", "DISPATCHED", "FAILED"] },
+        "statusNote": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "encryptedBody", "direction", "sourceDeviceId", "sourceDeviceName",
+        "targetDeviceId", "dispatchStatus", "statusNote", "createdAt", "updatedAt"
+      ]
+    },
+    "SyncedNotification": {
+      "title": "SyncedNotification",
+      "description": "An E2EE-encrypted notification captured from another app on Phone B, sortable by app.",
+      "type": "object",
+      "properties": {
+        "packageName": { "type": "string" },
+        "appName": { "type": "string" },
+        "encryptedTitle": { "type": "string" },
+        "encryptedBody": { "type": "string" },
+        "sourceDeviceId": { "type": "string" },
+        "sourceDeviceName": { "type": "string" },
+        "read": { "type": "boolean" },
+        "postedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "packageName", "appName", "encryptedTitle", "encryptedBody",
+        "sourceDeviceId", "sourceDeviceName", "read", "postedAt", "updatedAt"
+      ]
+    },
+    "AppSyncRule": {
+      "title": "AppSyncRule",
+      "description": "Per-app toggle controlling whether notifications from a specific Android app are synced.",
+      "type": "object",
+      "properties": {
+        "packageName": { "type": "string" },
+        "appName": { "type": "string" },
+        "syncEnabled": { "type": "boolean" },
+        "notificationCount": { "type": "integer" },
+        "lastNotifiedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "packageName", "appName", "syncEnabled", "notificationCount",
+        "lastNotifiedAt", "createdAt", "updatedAt"
+      ]
+    },
+    "RemoteCommand": {
+      "title": "RemoteCommand",
+      "description": "Remote control command queued from Phone A to execute on Phone B.",
+      "type": "object",
+      "properties": {
+        "targetDeviceId": { "type": "string" },
+        "sourceDeviceId": { "type": "string" },
+        "sourceDeviceName": { "type": "string" },
+        "commandType": {
+          "type": "string",
+          "enum": ["SYNC_SMS_INBOX", "PING_RING", "SET_RINGER_NORMAL", "SET_RINGER_VIBRATE", "SET_RINGER_SILENT", "REFRESH_STATUS"]
+        },
+        "status": { "type": "string", "enum": ["PENDING", "EXECUTED", "FAILED"] },
+        "resultMessage": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "targetDeviceId", "sourceDeviceId", "sourceDeviceName",
+        "commandType", "status", "resultMessage", "createdAt", "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/vault/{vaultDocId}": {
+      "schema": { "$ref": "#/entities/VaultConfig" },
+      "description": "Per-user E2EE key check ciphertext."
+    },
+    "/users/{userId}/devices/{deviceId}": {
+      "schema": { "$ref": "#/entities/DeviceProfile" },
+      "description": "Paired devices and live telemetry under the user's account."
+    },
+    "/users/{userId}/threads/{threadId}": {
+      "schema": { "$ref": "#/entities/MessageThread" },
+      "description": "E2EE-encrypted SMS chat threads keyed by phone number."
+    },
+    "/users/{userId}/threads/{threadId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/SyncedMessage" },
+      "description": "E2EE-encrypted incoming SMS messages and remote replies."
+    },
+    "/users/{userId}/notifications/{notifId}": {
+      "schema": { "$ref": "#/entities/SyncedNotification" },
+      "description": "E2EE-encrypted notification history sortable by app."
+    },
+    "/users/{userId}/appSyncRules/{ruleId}": {
+      "schema": { "$ref": "#/entities/AppSyncRule" },
+      "description": "Per-app notification sync ON/OFF filters."
+    },
+    "/users/{userId}/remoteCommands/{commandId}": {
+      "schema": { "$ref": "#/entities/RemoteCommand" },
+      "description": "Remote control commands queued for paired handsets."
+    }
+  }
+}

@@ -1,0 +1,17 @@
+<resources>
+    <string name="app_name">BridgeLine</string>
+    <string name="notification_listener_label">BridgeLine Notification Sync</string>
+    <string name="tagline">Encrypted SMS sync, app notifications &amp; remote control</string>
+    <string name="sign_in_google">Sign in with Google</string>
+    <string name="sign_out">Sign Out</string>
+    <string name="nav_messages">Chats</string>
+    <string name="nav_notifications">Notifications</string>
+    <string name="nav_remote">Remote</string>
+    <string name="action_new_chat">New Chat</string>
+    <string name="empty_messages_title">No synced text chats yet</string>
+    <string name="empty_messages_body">Start a new chat to text any phone number remotely through Phone B, or import Phone B\'s recent SMS inbox from the Remote tab.</string>
+    <string name="empty_notifs_title">No synced notifications yet</string>
+    <string name="empty_notifs_body">Enable Notification Access on Phone B to mirror app notifications here, sorted by app with per-app sync toggles.</string>
+    <string name="empty_devices_title">Only this phone is linked</string>
+    <string name="empty_devices_body">Install BridgeLine on your second phone, sign in with the same Google account, and enter the same encryption passphrase to pair.</string>
+</resources>
