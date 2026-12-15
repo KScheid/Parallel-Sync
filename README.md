@@ -2,7 +2,7 @@
 
 Serverless, end-to-end encrypted two-phone SMS chat, per-app notification history, and remote phone control for Android—powered by Firebase Firestore and Jetpack Compose.
 
-<a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22com.aistudio.bridgeline.kxvmqr%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2FKScheid%2FParallel-%22%2C%22author%22%3A%22KScheid%22%2C%22name%22%3A%22Parallel%22%7D">
+<a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium%3A%2F%2Fadd%2Fhttps%3A%2F%2Fgithub.com%2FKScheid%2FParallel-">
   <img src="https://raw.githubusercontent.com/ImranR98/Obtainium/main/assets/graphics/badge_obtainium.png" alt="Get it on Obtainium" height="54" />
 </a>
 
