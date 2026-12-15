@@ -15,6 +15,19 @@ Serverless, end-to-end encrypted two-phone SMS chat, per-app notification histor
 - **AES-256-GCM Encryption + Password Manager Support:** Generate a high-entropy key, save it to your device's default password manager, and autofill it on your second phone.
 - **System Dark Mode:** Material 3 light & dark themes following Android's system dark mode by default.
 
+## Built with AI
+
+This app was built with AI tools:
+
+- **Google AI Studio (Gemini):** the Android app itself.
+- **Claude (Anthropic):** the automated build and release setup, plus parts of this README.
+
+I made Parallel for my own phones, but you're welcome to use it if it's useful to you. A few things to know first:
+
+- It's a personal project, provided as is, with no promise of support or updates.
+- The code hasn't had an independent security review. Parallel can read and send SMS and read your notifications, so look through the code and decide whether you're comfortable with that.
+- The APKs in **Releases** sync through my Firebase project. To keep everything under your own control, build the app with your own Firebase project.
+
 ## Installation (Sideload / Obtainium)
 
 Because direct SMS reading/sending permissions are restricted from standard Google Play distribution, install Parallel by sideloading the APK from **Releases** (or tracking this repo with **Obtainium**):
