@@ -1,6 +1,7 @@
 package com.example.sync
 
 import android.app.Notification
+import android.os.Bundle
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
@@ -31,10 +32,7 @@ class BridgeNotificationListenerService : NotificationListenerService() {
         if ((notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
 
         val extras = notification.extras ?: return
-        val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
-        val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.trim().orEmpty()
-        val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim().orEmpty()
-        val body = bigText.ifBlank { text }
+        val (title, body) = extractTitleAndBody(extras)
         if (title.isBlank() && body.isBlank()) return
 
         // Deduplicate rapid notification updates within 3 seconds
@@ -80,6 +78,45 @@ class BridgeNotificationListenerService : NotificationListenerService() {
                 Log.w(TAG, "Failed to sync notification from $pkg: ${e.message}")
             }
         }
+    }
+
+    private fun extractTitleAndBody(extras: Bundle): Pair<String, String> {
+        val rawTitle = extras.getCharSequence(Notification.EXTRA_TITLE_BIG)
+            ?: extras.getCharSequence(Notification.EXTRA_TITLE)
+            ?: extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)
+        val title = rawTitle?.toString()?.trim().orEmpty()
+
+        val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.trim().orEmpty()
+        val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim().orEmpty()
+        val subText = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()?.trim().orEmpty()
+
+        val lines = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
+            ?.mapNotNull { it?.toString()?.trim()?.takeIf { line -> line.isNotEmpty() } }
+            .orEmpty()
+
+        @Suppress("DEPRECATION")
+        val messagingLines = extras.getParcelableArray(Notification.EXTRA_MESSAGES)
+            ?.mapNotNull { item ->
+                val bundle = item as? Bundle ?: return@mapNotNull null
+                val sender = bundle.getCharSequence("sender")?.toString()?.trim().orEmpty()
+                val msgText = bundle.getCharSequence("text")?.toString()?.trim().orEmpty()
+                when {
+                    sender.isNotBlank() && msgText.isNotBlank() -> "$sender: $msgText"
+                    msgText.isNotBlank() -> msgText
+                    else -> null
+                }
+            }
+            .orEmpty()
+
+        val body = when {
+            messagingLines.isNotEmpty() -> messagingLines.takeLast(3).joinToString("\n")
+            bigText.isNotBlank() -> bigText
+            lines.isNotEmpty() -> lines.takeLast(4).joinToString("\n")
+            text.isNotBlank() -> text
+            else -> subText
+        }
+
+        return title to body
     }
 
     private fun resolveAppName(packageName: String): String {

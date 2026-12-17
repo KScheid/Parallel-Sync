@@ -3,6 +3,7 @@ package com.example.data
 import android.content.Context
 import com.example.R
 import com.example.data.model.AppSyncRule
+import com.example.data.model.CallDirectionType
 import com.example.data.model.DeviceProfile
 import com.example.data.model.DispatchStatus
 import com.example.data.model.MessageDirection
@@ -12,9 +13,11 @@ import com.example.data.model.RemoteCommandStatus
 import com.example.data.model.RemoteCommandType
 import com.example.data.model.RingerModeState
 import com.example.data.model.SyncMode
+import com.example.data.model.SyncedCallLog
 import com.example.data.model.SyncedMessage
 import com.example.data.model.SyncedNotification
 import com.example.data.model.VaultConfig
+import java.security.MessageDigest
 import com.google.firebase.Firebase
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
@@ -266,6 +269,27 @@ class BridgeLineRepository(
         )
     }
 
+    fun observeCallLogs(userId: String): Flow<List<SyncedCallLog>> = flow {
+        val uid = requireUserId(userId)
+        val path = "users/$uid/callLogs"
+        emitAll(
+            userDoc(uid).collection("callLogs")
+                .orderBy("callTimestampMillis", Query.Direction.DESCENDING)
+                .limit(200)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        SyncedCallLog::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedByDescending { it.callTimestampMillis }
+                }
+                .catch { error ->
+                    logStreamErrorIfSignedIn(uid, error, OperationType.LIST, path)
+                    throw error
+                }
+        )
+    }
+
     // --- Device & Telemetry Mutations ---
 
     suspend fun registerOrUpdateDevice(
@@ -276,6 +300,7 @@ class BridgeLineRepository(
         alertsEnabled: Boolean,
         smsSyncEnabled: Boolean,
         notifSyncEnabled: Boolean,
+        callLogSyncEnabled: Boolean,
         liveSyncActive: Boolean,
         platformModel: String,
         batteryPercent: Long,
@@ -302,6 +327,7 @@ class BridgeLineRepository(
                         "alertsEnabled" to alertsEnabled,
                         "smsSyncEnabled" to smsSyncEnabled,
                         "notifSyncEnabled" to notifSyncEnabled,
+                        "callLogSyncEnabled" to callLogSyncEnabled,
                         "liveSyncActive" to liveSyncActive,
                         "platformModel" to cleanModel,
                         "batteryPercent" to clampedBattery,
@@ -320,6 +346,7 @@ class BridgeLineRepository(
                         "alertsEnabled" to alertsEnabled,
                         "smsSyncEnabled" to smsSyncEnabled,
                         "notifSyncEnabled" to notifSyncEnabled,
+                        "callLogSyncEnabled" to callLogSyncEnabled,
                         "liveSyncActive" to liveSyncActive,
                         "platformModel" to cleanModel,
                         "batteryPercent" to clampedBattery,
@@ -962,6 +989,134 @@ class BridgeLineRepository(
         }
     }
 
+    // --- Encrypted Call Log Sync ---
+
+    data class EncryptedCallLogPayload(
+        val callId: String,
+        val encryptedPhoneNumber: String,
+        val encryptedContactName: String,
+        val callType: CallDirectionType,
+        val durationSeconds: Long,
+        val callTimestampMillis: Long,
+    )
+
+    suspend fun syncCallLogEntries(
+        userId: String,
+        entries: List<EncryptedCallLogPayload>,
+        sourceDeviceId: String,
+        sourceDeviceName: String,
+        markAsRead: Boolean = false,
+    ): Result<Int> {
+        val path = "users/$userId/callLogs"
+        return try {
+            val uid = requireUserId(userId)
+            require(isValidFirestoreId(sourceDeviceId)) { "Invalid source device ID." }
+            if (entries.isEmpty()) return Result.success(0)
+
+            val cleanDevice = sourceDeviceName.trim().take(60).ifEmpty { "Linked Device" }
+            val colRef = userDoc(uid).collection("callLogs")
+            val existingSnap = colRef
+                .whereEqualTo("sourceDeviceId", sourceDeviceId)
+                .get()
+                .await()
+            val existingIds = existingSnap.documents.mapTo(HashSet()) { it.id }
+
+            val newEntries = entries.filter { it.callId !in existingIds && isValidFirestoreId(it.callId) }
+            if (newEntries.isEmpty()) return Result.success(0)
+
+            var written = 0
+            newEntries.chunked(200).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { entry ->
+                    if (entry.encryptedPhoneNumber.length in 1..512 &&
+                        entry.encryptedContactName.length in 1..512
+                    ) {
+                        val docRef = colRef.document(entry.callId)
+                        batch.set(
+                            docRef,
+                            mapOf(
+                                "encryptedPhoneNumber" to entry.encryptedPhoneNumber,
+                                "encryptedContactName" to entry.encryptedContactName,
+                                "callType" to entry.callType.name,
+                                "durationSeconds" to entry.durationSeconds.coerceIn(0L, 864000L),
+                                "callTimestampMillis" to entry.callTimestampMillis.coerceAtLeast(0L),
+                                "sourceDeviceId" to sourceDeviceId,
+                                "sourceDeviceName" to cleanDevice,
+                                "read" to (markAsRead || entry.callType != CallDirectionType.MISSED),
+                                "createdAt" to FieldValue.serverTimestamp(),
+                                "updatedAt" to FieldValue.serverTimestamp(),
+                            )
+                        )
+                        written++
+                    }
+                }
+                batch.commit().await()
+            }
+            Result.success(written)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun markCallLogRead(userId: String, callId: String): Result<Unit> {
+        val path = "users/$userId/callLogs/$callId"
+        return try {
+            val uid = requireUserId(userId)
+            require(isValidFirestoreId(callId)) { "Invalid call ID." }
+            userDoc(uid).collection("callLogs").document(callId)
+                .update(
+                    mapOf(
+                        "read" to true,
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    )
+                ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteCallLog(userId: String, callId: String): Result<Unit> {
+        val path = "users/$userId/callLogs/$callId"
+        return try {
+            val uid = requireUserId(userId)
+            require(isValidFirestoreId(callId)) { "Invalid call ID." }
+            userDoc(uid).collection("callLogs").document(callId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun clearCallLogs(userId: String): Result<Unit> {
+        val path = "users/$userId/callLogs"
+        return try {
+            val uid = requireUserId(userId)
+            val snap = userDoc(uid).collection("callLogs").get().await()
+            if (snap.isEmpty) return Result.success(Unit)
+            snap.documents.chunked(250).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { batch.delete(it.reference) }
+                batch.commit().await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
     companion object {
         private val VALID_ID_REGEX = Regex("^[a-zA-Z0-9_\\-]+$")
 
@@ -988,6 +1143,13 @@ class BridgeLineRepository(
                 .take(110)
                 .ifEmpty { "unknown_app" }
             return "app_$safe"
+        }
+
+        fun buildCallLogId(sourceDeviceId: String, callTimestampMillis: Long, phoneNumber: String): String {
+            val raw = "$sourceDeviceId|$callTimestampMillis|${phoneNumber.trim()}"
+            val digest = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray())
+            val hex = digest.joinToString("") { "%02x".format(it) }.take(24)
+            return "call_$hex"
         }
     }
 }

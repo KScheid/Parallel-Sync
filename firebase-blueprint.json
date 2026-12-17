@@ -32,6 +32,7 @@
         "alertsEnabled": { "type": "boolean" },
         "smsSyncEnabled": { "type": "boolean" },
         "notifSyncEnabled": { "type": "boolean" },
+        "callLogSyncEnabled": { "type": "boolean" },
         "liveSyncActive": { "type": "boolean" },
         "platformModel": { "type": "string" },
         "batteryPercent": { "type": "integer" },
@@ -138,7 +139,7 @@
         "sourceDeviceName": { "type": "string" },
         "commandType": {
           "type": "string",
-          "enum": ["SYNC_SMS_INBOX", "PING_RING", "SET_RINGER_NORMAL", "SET_RINGER_VIBRATE", "SET_RINGER_SILENT", "REFRESH_STATUS"]
+          "enum": ["SYNC_SMS_INBOX", "SYNC_CALL_LOG", "PING_RING", "SET_RINGER_NORMAL", "SET_RINGER_VIBRATE", "SET_RINGER_SILENT", "REFRESH_STATUS"]
         },
         "status": { "type": "string", "enum": ["PENDING", "EXECUTED", "FAILED"] },
         "resultMessage": { "type": "string" },
@@ -148,6 +149,28 @@
       "required": [
         "targetDeviceId", "sourceDeviceId", "sourceDeviceName",
         "commandType", "status", "resultMessage", "createdAt", "updatedAt"
+      ]
+    },
+    "SyncedCallLog": {
+      "title": "SyncedCallLog",
+      "description": "An E2EE-encrypted call history entry synced from a linked device's Android call log.",
+      "type": "object",
+      "properties": {
+        "encryptedPhoneNumber": { "type": "string" },
+        "encryptedContactName": { "type": "string" },
+        "callType": { "type": "string", "enum": ["INCOMING", "OUTGOING", "MISSED", "REJECTED", "BLOCKED", "VOICEMAIL"] },
+        "durationSeconds": { "type": "integer" },
+        "callTimestampMillis": { "type": "integer" },
+        "sourceDeviceId": { "type": "string" },
+        "sourceDeviceName": { "type": "string" },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "encryptedPhoneNumber", "encryptedContactName", "callType",
+        "durationSeconds", "callTimestampMillis", "sourceDeviceId",
+        "sourceDeviceName", "read", "createdAt", "updatedAt"
       ]
     }
   },
@@ -179,6 +202,10 @@
     "/users/{userId}/remoteCommands/{commandId}": {
       "schema": { "$ref": "#/entities/RemoteCommand" },
       "description": "Remote control commands queued for paired handsets."
+    },
+    "/users/{userId}/callLogs/{callId}": {
+      "schema": { "$ref": "#/entities/SyncedCallLog" },
+      "description": "E2EE-encrypted call log history synced from linked devices."
     }
   }
 }

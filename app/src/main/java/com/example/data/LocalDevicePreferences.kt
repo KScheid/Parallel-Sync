@@ -26,6 +26,7 @@ data class LocalDeviceSettings(
     val alertsEnabled: Boolean,
     val smsSyncEnabled: Boolean,
     val notifSyncEnabled: Boolean,
+    val callLogSyncEnabled: Boolean,
     val liveSyncEnabled: Boolean,
     val themeMode: ThemeMode,
     val e2eePassphrase: String,
@@ -44,6 +45,7 @@ class LocalDevicePreferences(private val context: Context) {
             alertsEnabled = prefs[KEY_ALERTS_ENABLED] ?: true,
             smsSyncEnabled = prefs[KEY_SMS_SYNC_ENABLED] ?: true,
             notifSyncEnabled = prefs[KEY_NOTIF_SYNC_ENABLED] ?: true,
+            callLogSyncEnabled = prefs[KEY_CALL_LOG_SYNC_ENABLED] ?: true,
             liveSyncEnabled = prefs[KEY_LIVE_SYNC_ENABLED] ?: false,
             themeMode = ThemeMode.fromRaw(prefs[KEY_THEME_MODE]),
             e2eePassphrase = prefs[KEY_E2EE_PASSPHRASE].orEmpty(),
@@ -75,6 +77,7 @@ class LocalDevicePreferences(private val context: Context) {
         alertsEnabled: Boolean,
         smsSyncEnabled: Boolean,
         notifSyncEnabled: Boolean,
+        callLogSyncEnabled: Boolean,
         e2eePassphrase: String,
     ) {
         val sanitizedName = deviceName.trim().take(60).ifEmpty { defaultDeviceName() }
@@ -84,6 +87,7 @@ class LocalDevicePreferences(private val context: Context) {
             prefs[KEY_ALERTS_ENABLED] = alertsEnabled
             prefs[KEY_SMS_SYNC_ENABLED] = smsSyncEnabled
             prefs[KEY_NOTIF_SYNC_ENABLED] = notifSyncEnabled
+            prefs[KEY_CALL_LOG_SYNC_ENABLED] = callLogSyncEnabled
             if (e2eePassphrase.isNotBlank()) {
                 prefs[KEY_E2EE_PASSPHRASE] = e2eePassphrase
             }
@@ -116,6 +120,7 @@ class LocalDevicePreferences(private val context: Context) {
         private val KEY_ALERTS_ENABLED = booleanPreferencesKey("alerts_enabled")
         private val KEY_SMS_SYNC_ENABLED = booleanPreferencesKey("sms_sync_enabled")
         private val KEY_NOTIF_SYNC_ENABLED = booleanPreferencesKey("notif_sync_enabled")
+        private val KEY_CALL_LOG_SYNC_ENABLED = booleanPreferencesKey("call_log_sync_enabled")
         private val KEY_LIVE_SYNC_ENABLED = booleanPreferencesKey("live_sync_enabled")
         private val KEY_THEME_MODE = stringPreferencesKey("theme_mode")
         private val KEY_E2EE_PASSPHRASE = stringPreferencesKey("e2ee_passphrase")

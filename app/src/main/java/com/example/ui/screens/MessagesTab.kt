@@ -101,6 +101,8 @@ fun MessagesTab(
     localSettings: LocalDeviceSettings,
     e2eeKey: SecretKey?,
     vaultStatus: VaultStatus,
+    draftRecipient: Pair<String, String>? = null,
+    onConsumeDraftRecipient: () -> Unit = {},
     onSelectThread: (String?) -> Unit,
     onSendRemoteSms: (phoneNumber: String, contactName: String, body: String, targetDeviceId: String) -> Unit,
     onDeleteThread: (threadId: String) -> Unit,
@@ -108,6 +110,18 @@ fun MessagesTab(
     var searchQuery by remember { mutableStateOf("") }
     var activeFilter by remember { mutableStateOf(ThreadFilter.ALL) }
     var showNewChatSheet by remember { mutableStateOf(false) }
+    var draftPhone by remember { mutableStateOf("") }
+    var draftName by remember { mutableStateOf("") }
+
+    LaunchedEffect(draftRecipient) {
+        val pair = draftRecipient
+        if (pair != null) {
+            draftPhone = pair.first
+            draftName = pair.second
+            showNewChatSheet = true
+            onConsumeDraftRecipient()
+        }
+    }
 
     val threads = (threadsState as? UiState.Success)?.data.orEmpty()
     val bridgeDevices = remember(devices, localSettings.deviceId) {
@@ -154,7 +168,11 @@ fun MessagesTab(
                         activeFilter = activeFilter,
                         onFilterChange = { activeFilter = it },
                         onSelectThread = onSelectThread,
-                        onOpenNewChat = { showNewChatSheet = true },
+                        onOpenNewChat = {
+                            draftPhone = ""
+                            draftName = ""
+                            showNewChatSheet = true
+                        },
                     )
                 }
                 VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -225,7 +243,11 @@ fun MessagesTab(
                     activeFilter = activeFilter,
                     onFilterChange = { activeFilter = it },
                     onSelectThread = onSelectThread,
-                    onOpenNewChat = { showNewChatSheet = true },
+                    onOpenNewChat = {
+                        draftPhone = ""
+                        draftName = ""
+                        showNewChatSheet = true
+                    },
                 )
             }
         }
@@ -235,10 +257,18 @@ fun MessagesTab(
         NewRemoteSmsSheet(
             preferredBridge = preferredBridge,
             bridgeDevices = bridgeDevices,
-            onDismiss = { showNewChatSheet = false },
+            initialPhone = draftPhone,
+            initialName = draftName,
+            onDismiss = {
+                showNewChatSheet = false
+                draftPhone = ""
+                draftName = ""
+            },
             onSend = { phoneNumber, contactName, body, targetId ->
                 onSendRemoteSms(phoneNumber, contactName, body, targetId)
                 showNewChatSheet = false
+                draftPhone = ""
+                draftName = ""
             },
         )
     }
@@ -878,11 +908,13 @@ private fun EncryptedChatBubble(
 private fun NewRemoteSmsSheet(
     preferredBridge: DeviceProfile?,
     bridgeDevices: List<DeviceProfile>,
+    initialPhone: String = "",
+    initialName: String = "",
     onDismiss: () -> Unit,
     onSend: (phoneNumber: String, contactName: String, body: String, targetDeviceId: String) -> Unit,
 ) {
-    var phoneNumber by remember { mutableStateOf("") }
-    var contactName by remember { mutableStateOf("") }
+    var phoneNumber by remember(initialPhone) { mutableStateOf(initialPhone) }
+    var contactName by remember(initialName) { mutableStateOf(initialName) }
     var body by remember { mutableStateOf("") }
     var selectedTargetId by remember(preferredBridge) { mutableStateOf(preferredBridge?.id.orEmpty()) }
 

@@ -1,0 +1,442 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.CallMade
+import androidx.compose.material.icons.automirrored.filled.CallMissed
+import androidx.compose.material.icons.automirrored.filled.CallReceived
+import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.Voicemail
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.crypto.BridgeCrypto
+import com.example.data.model.CallDirectionType
+import com.example.data.model.SyncedCallLog
+import com.example.data.model.UiState
+import com.example.ui.components.EmptyStatePanel
+import com.example.ui.components.StatusPill
+import com.example.ui.theme.BridgeMonoSmall
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import javax.crypto.SecretKey
+
+private enum class CallFilter(val label: String) {
+    ALL("All"),
+    MISSED("Missed"),
+    INCOMING("Incoming"),
+    OUTGOING("Outgoing"),
+}
+
+@Composable
+fun CallsTab(
+    callLogsState: UiState<List<SyncedCallLog>>,
+    e2eeKey: SecretKey?,
+    canSyncLocalCalls: Boolean,
+    onSyncLocalCalls: () -> Unit,
+    onMarkCallRead: (String) -> Unit,
+    onDeleteCall: (String) -> Unit,
+    onClearAllCalls: () -> Unit,
+    onTextNumber: (phoneNumber: String, contactName: String) -> Unit,
+) {
+    var searchQuery by remember { mutableStateOf("") }
+    var activeFilter by remember { mutableStateOf(CallFilter.ALL) }
+
+    val allCalls = (callLogsState as? UiState.Success)?.data.orEmpty()
+
+    val filteredCalls = remember(allCalls, searchQuery, activeFilter, e2eeKey) {
+        allCalls.filter { call ->
+            val type = call.parsedCallType
+            val matchesFilter = when (activeFilter) {
+                CallFilter.ALL -> true
+                CallFilter.MISSED -> type == CallDirectionType.MISSED || type == CallDirectionType.REJECTED
+                CallFilter.INCOMING -> type == CallDirectionType.INCOMING
+                CallFilter.OUTGOING -> type == CallDirectionType.OUTGOING
+            }
+            if (!matchesFilter) return@filter false
+            if (searchQuery.isBlank()) return@filter true
+            val name = BridgeCrypto.decrypt(call.encryptedContactName, e2eeKey).orEmpty()
+            val number = BridgeCrypto.decrypt(call.encryptedPhoneNumber, e2eeKey).orEmpty()
+            name.contains(searchQuery, ignoreCase = true) ||
+                number.contains(searchQuery, ignoreCase = true) ||
+                call.sourceDeviceName.contains(searchQuery, ignoreCase = true)
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 12.dp),
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Call History",
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.onBackground,
+                )
+                Text(
+                    text = "End-to-end encrypted log synced from paired phones",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (canSyncLocalCalls) {
+                    OutlinedButton(
+                        onClick = onSyncLocalCalls,
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier.testTag("sync_local_calls_button"),
+                    ) {
+                        Icon(Icons.Filled.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Sync")
+                    }
+                }
+                if (allCalls.isNotEmpty()) {
+                    IconButton(
+                        onClick = onClearAllCalls,
+                        modifier = Modifier.testTag("clear_all_calls_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.DeleteSweep,
+                            contentDescription = "Clear all call history",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+
+        OutlinedTextField(
+            value = searchQuery,
+            onValueChange = { searchQuery = it },
+            placeholder = { Text("Search caller or number") },
+            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+            trailingIcon = {
+                if (searchQuery.isNotEmpty()) {
+                    IconButton(onClick = { searchQuery = "" }) {
+                        Icon(Icons.Filled.Close, contentDescription = "Clear search")
+                    }
+                }
+            },
+            singleLine = true,
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .testTag("calls_search_input"),
+        )
+
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            items(CallFilter.entries, key = { it.name }) { filter ->
+                FilterChip(
+                    selected = activeFilter == filter,
+                    onClick = { activeFilter = filter },
+                    label = { Text(filter.label) },
+                    modifier = Modifier.testTag("calls_filter_${filter.name.lowercase()}"),
+                )
+            }
+        }
+
+        when (callLogsState) {
+            is UiState.Loading -> {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator()
+                }
+            }
+            is UiState.Error -> {
+                EmptyStatePanel(
+                    icon = Icons.Filled.Call,
+                    title = "Couldn't load call history",
+                    description = callLogsState.message,
+                )
+            }
+            is UiState.Success -> {
+                if (filteredCalls.isEmpty()) {
+                    EmptyStatePanel(
+                        icon = Icons.Filled.Call,
+                        title = stringResource(R.string.empty_calls_title),
+                        description = if (allCalls.isEmpty()) {
+                            stringResource(R.string.empty_calls_body)
+                        } else {
+                            "No call logs match your current search or filter."
+                        },
+                        actionLabel = if (allCalls.isEmpty() && canSyncLocalCalls) "Sync This Phone's Calls" else null,
+                        onActionClick = if (allCalls.isEmpty() && canSyncLocalCalls) onSyncLocalCalls else null,
+                        actionTestTag = "empty_sync_calls_button",
+                    )
+                } else {
+                    LazyColumn(
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxSize(),
+                    ) {
+                        items(filteredCalls, key = { it.id }) { call ->
+                            CallLogCard(
+                                call = call,
+                                e2eeKey = e2eeKey,
+                                onMarkRead = { onMarkCallRead(call.id) },
+                                onDelete = { onDeleteCall(call.id) },
+                                onTextNumber = onTextNumber,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CallLogCard(
+    call: SyncedCallLog,
+    e2eeKey: SecretKey?,
+    onMarkRead: () -> Unit,
+    onDelete: () -> Unit,
+    onTextNumber: (phoneNumber: String, contactName: String) -> Unit,
+) {
+    val contactName = BridgeCrypto.decryptOrPlaceholder(call.encryptedContactName, e2eeKey)
+    val phoneNumber = BridgeCrypto.decryptOrPlaceholder(call.encryptedPhoneNumber, e2eeKey)
+    val type = call.parsedCallType
+    val isUnreadMissed = !call.read && type == CallDirectionType.MISSED
+
+    val (icon, tint, pillBg, pillFg) = when (type) {
+        CallDirectionType.MISSED -> Quad(
+            Icons.AutoMirrored.Filled.CallMissed,
+            MaterialTheme.colorScheme.error,
+            MaterialTheme.colorScheme.errorContainer,
+            MaterialTheme.colorScheme.onErrorContainer,
+        )
+        CallDirectionType.REJECTED, CallDirectionType.BLOCKED -> Quad(
+            Icons.Filled.Block,
+            MaterialTheme.colorScheme.error,
+            MaterialTheme.colorScheme.errorContainer,
+            MaterialTheme.colorScheme.onErrorContainer,
+        )
+        CallDirectionType.OUTGOING -> Quad(
+            Icons.AutoMirrored.Filled.CallMade,
+            MaterialTheme.colorScheme.primary,
+            MaterialTheme.colorScheme.primaryContainer,
+            MaterialTheme.colorScheme.onPrimaryContainer,
+        )
+        CallDirectionType.VOICEMAIL -> Quad(
+            Icons.Filled.Voicemail,
+            MaterialTheme.colorScheme.tertiary,
+            MaterialTheme.colorScheme.tertiaryContainer,
+            MaterialTheme.colorScheme.onTertiaryContainer,
+        )
+        CallDirectionType.INCOMING -> Quad(
+            Icons.AutoMirrored.Filled.CallReceived,
+            MaterialTheme.colorScheme.secondary,
+            MaterialTheme.colorScheme.secondaryContainer,
+            MaterialTheme.colorScheme.onSecondaryContainer,
+        )
+    }
+
+    Card(
+        colors = CardDefaults.cardColors(
+            containerColor = if (isUnreadMissed) {
+                MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.22f)
+            } else {
+                MaterialTheme.colorScheme.surface
+            }
+        ),
+        shape = RoundedCornerShape(18.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.5.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable {
+                if (isUnreadMissed) onMarkRead()
+            }
+            .testTag("call_log_card_${call.id}"),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(42.dp)
+                    .clip(CircleShape)
+                    .background(pillBg.copy(alpha = 0.7f)),
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = type.label,
+                    tint = tint,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+
+            Spacer(modifier = Modifier.width(12.dp))
+
+            Column(modifier = Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = contactName,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = if (isUnreadMissed) FontWeight.Bold else FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (isUnreadMissed) {
+                        Spacer(Modifier.width(6.dp))
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.error)
+                        )
+                    }
+                }
+                if (phoneNumber.isNotBlank() && phoneNumber != contactName) {
+                    Text(
+                        text = phoneNumber,
+                        style = BridgeMonoSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    StatusPill(
+                        label = type.label,
+                        containerColor = pillBg,
+                        contentColor = pillFg,
+                    )
+                    Text(
+                        text = formatCallMeta(
+                            callTimestampMillis = call.callTimestampMillis,
+                            durationSeconds = call.durationSeconds,
+                            sourceDeviceName = call.sourceDeviceName,
+                        ),
+                        style = BridgeMonoSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
+            val canText = phoneNumber.any { it.isDigit() }
+            if (canText) {
+                IconButton(
+                    onClick = {
+                        if (isUnreadMissed) onMarkRead()
+                        onTextNumber(phoneNumber, contactName)
+                    },
+                    modifier = Modifier.testTag("text_caller_${call.id}"),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.Chat,
+                        contentDescription = "Send text message to $contactName",
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+
+            IconButton(
+                onClick = onDelete,
+                modifier = Modifier.testTag("delete_call_${call.id}"),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.DeleteOutline,
+                    contentDescription = "Delete call entry",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
+
+private fun formatCallMeta(
+    callTimestampMillis: Long,
+    durationSeconds: Long,
+    sourceDeviceName: String,
+): String {
+    val timeText = formatCallTimestamp(callTimestampMillis)
+    val durationText = if (durationSeconds > 0L) {
+        val mins = durationSeconds / 60L
+        val secs = durationSeconds % 60L
+        if (mins > 0L) " • ${mins}m ${secs}s" else " • ${secs}s"
+    } else ""
+    val deviceText = if (sourceDeviceName.isNotBlank()) " • $sourceDeviceName" else ""
+    return "$timeText$durationText$deviceText"
+}
+
+private fun formatCallTimestamp(millis: Long): String {
+    if (millis <= 0L) return "Recent"
+    val diff = System.currentTimeMillis() - millis
+    val date = Date(millis)
+    return when {
+        diff < 60_000L -> "Just now"
+        diff < 3_600_000L -> "${(diff / 60_000L).coerceAtLeast(1)}m ago"
+        diff < 86_400_000L -> SimpleDateFormat("h:mm a", Locale.getDefault()).format(date)
+        else -> SimpleDateFormat("MMM d, h:mm a", Locale.getDefault()).format(date)
+    }
+}

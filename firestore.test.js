@@ -27,11 +27,12 @@ function validVaultDoc(ts = validPastTime()) {
 
 function validDeviceDoc(ts = validPastTime()) {
   return {
-    name: "Pixel 9 (Phone B)",
+    name: "Pixel 9 (Primary SIM)",
     syncMode: "TWO_WAY",
     alertsEnabled: true,
     smsSyncEnabled: true,
     notifSyncEnabled: true,
+    callLogSyncEnabled: true,
     liveSyncActive: true,
     platformModel: "Google Pixel 9",
     batteryPercent: 84,
@@ -100,16 +101,32 @@ function validAppSyncRuleDoc(ts = validPastTime()) {
   };
 }
 
-function validRemoteCommandDoc(ts = validPastTime()) {
+function validRemoteCommandDoc(ts = validPastTime(), commandType = "PING_RING") {
   return {
     targetDeviceId: "dev_phone_b_01",
     sourceDeviceId: "dev_phone_a_01",
-    sourceDeviceName: "Galaxy S25 (Phone A)",
-    commandType: "PING_RING",
+    sourceDeviceName: "Galaxy S25",
+    commandType,
     status: "PENDING",
     resultMessage: "",
     createdAt: ts,
     updatedAt: ts,
+  };
+}
+
+function validCallLogDoc(ts = validPastTime(), overrides = {}) {
+  return {
+    encryptedPhoneNumber: "v1:bnVt:Y2lwaGVy",
+    encryptedContactName: "v1:bmFtZQ==:Y2lwaGVy",
+    callType: "MISSED",
+    durationSeconds: 0,
+    callTimestampMillis: Date.now() - 5000,
+    sourceDeviceId: "dev_phone_b_01",
+    sourceDeviceName: "Pixel 9",
+    read: false,
+    createdAt: ts,
+    updatedAt: ts,
+    ...overrides,
   };
 }
 
@@ -154,6 +171,7 @@ describe("BridgeLine Firestore Security Rules", () => {
       await base.collection("notifications").doc("notif_001").set(validNotificationDoc(ts));
       await base.collection("appSyncRules").doc("app_com_whatsapp").set(validAppSyncRuleDoc(ts));
       await base.collection("remoteCommands").doc("cmd_001").set(validRemoteCommandDoc(ts));
+      await base.collection("callLogs").doc("call_001").set(validCallLogDoc(ts));
     });
   }
 
@@ -173,6 +191,8 @@ describe("BridgeLine Firestore Security Rules", () => {
       await assertFails(base.collection("notifications").get());
       await assertFails(base.collection("appSyncRules").get());
       await assertFails(base.collection("remoteCommands").get());
+      await assertFails(base.collection("callLogs").get());
+      await assertFails(base.collection("callLogs").doc("call_new").set(validCallLogDoc()));
       await assertFails(db.collection("randomCollection").doc("doc1").set({ hello: "world" }));
     });
   });
@@ -198,6 +218,8 @@ describe("BridgeLine Firestore Security Rules", () => {
       await assertFails(aliceBase.collection("appSyncRules").doc("app_com_whatsapp").update({ syncEnabled: false, updatedAt: validPastTime() }));
       await assertFails(aliceBase.collection("remoteCommands").get());
       await assertFails(aliceBase.collection("remoteCommands").doc("cmd_001").set(validRemoteCommandDoc()));
+      await assertFails(aliceBase.collection("callLogs").get());
+      await assertFails(aliceBase.collection("callLogs").doc("call_001").update({ read: true, updatedAt: validPastTime() }));
     });
   });
 
@@ -263,6 +285,7 @@ describe("BridgeLine Firestore Security Rules", () => {
           alertsEnabled: true,
           smsSyncEnabled: true,
           notifSyncEnabled: false,
+          callLogSyncEnabled: false,
           liveSyncActive: true,
           platformModel: "Google Pixel 9 Pro",
           batteryPercent: 72,
@@ -480,7 +503,55 @@ describe("BridgeLine Firestore Security Rules", () => {
       const snap = await assertSucceeds(cmdsCol.orderBy("createdAt", "desc").limit(30).get());
       assert.equal(snap.size, 1);
 
+      // SYNC_CALL_LOG command type accepted
+      const callCmdRef = cmdsCol.doc("cmd_calls_1");
+      await assertSucceeds(callCmdRef.set(validRemoteCommandDoc(validPastTime(), "SYNC_CALL_LOG")));
+      await assertSucceeds(callCmdRef.delete());
+
       await assertSucceeds(cmdRef.delete());
+    });
+  });
+
+  describe("Synced call logs rules", () => {
+    it("allows owner create, mark-read, ordered list, and delete; blocks tampering", async () => {
+      const db = testEnv.authenticatedContext(ALICE_UID).firestore();
+      const callsCol = db.collection("users").doc(ALICE_UID).collection("callLogs");
+      const callRef = callsCol.doc("call_abc123");
+
+      // Invalid callType or negative duration blocked
+      await assertFails(callRef.set(validCallLogDoc(validPastTime(), { callType: "UNKNOWN" })));
+      await assertFails(callRef.set(validCallLogDoc(validPastTime(), { durationSeconds: -5 })));
+
+      // Valid create
+      await assertSucceeds(callRef.set(validCallLogDoc()));
+
+      // Mark missed call read
+      await assertSucceeds(
+        callRef.update({
+          read: true,
+          updatedAt: validPastTime(),
+        })
+      );
+
+      // Immutable sourceDeviceId & callTimestampMillis cannot change
+      await assertFails(
+        callRef.update({
+          sourceDeviceId: "dev_spoofed",
+          updatedAt: validPastTime(),
+        })
+      );
+      await assertFails(
+        callRef.update({
+          callTimestampMillis: 123456,
+          updatedAt: validPastTime(),
+        })
+      );
+
+      // Ordered query matching repository
+      const snap = await assertSucceeds(callsCol.orderBy("callTimestampMillis", "desc").limit(200).get());
+      assert.equal(snap.size, 1);
+
+      await assertSucceeds(callRef.delete());
     });
   });
 });

@@ -27,6 +27,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.BatteryStd
+import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Devices
@@ -92,6 +93,11 @@ import com.example.ui.components.SyncModeBadge
 import com.example.ui.components.formatRelativeTimestamp
 import com.example.ui.theme.BridgeMonoSmall
 
+import androidx.compose.runtime.DisposableEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun DevicesTab(
@@ -105,12 +111,14 @@ fun DevicesTab(
     onOpenPassphraseDialog: () -> Unit,
     onToggleLiveSync: (Boolean) -> Unit,
     onImportLocalSms: () -> Unit,
+    onImportLocalCallLogs: () -> Unit,
     onSendRemoteCommand: (targetDeviceId: String, commandType: RemoteCommandType) -> Unit,
     onRemoveDevice: (String) -> Unit,
     onThemeModeSelected: (ThemeMode) -> Unit,
     onSignOut: () -> Unit,
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     var hasNotifPerm by remember { mutableStateOf(BridgeNotificationHelper.canPostNotifications(context)) }
     var hasSmsPerms by remember {
         mutableStateOf(
@@ -119,13 +127,34 @@ fun DevicesTab(
                 DeviceTelemetryHelper.hasSmsSendPermission(context)
         )
     }
+    var hasCallLogPerm by remember { mutableStateOf(DeviceTelemetryHelper.hasCallLogPermission(context)) }
     var hasListenerAccess by remember {
         mutableStateOf(DeviceTelemetryHelper.isNotificationListenerEnabled(context))
     }
 
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                hasNotifPerm = BridgeNotificationHelper.canPostNotifications(context)
+                hasSmsPerms = DeviceTelemetryHelper.hasSmsReceivePermission(context) &&
+                    DeviceTelemetryHelper.hasSmsReadPermission(context) &&
+                    DeviceTelemetryHelper.hasSmsSendPermission(context)
+                hasCallLogPerm = DeviceTelemetryHelper.hasCallLogPermission(context)
+                hasListenerAccess = DeviceTelemetryHelper.isNotificationListenerEnabled(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     val notifLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
-        onResult = { granted -> hasNotifPerm = granted }
+        onResult = { granted ->
+            hasNotifPerm = granted && BridgeNotificationHelper.canPostNotifications(context)
+            if (granted) {
+                BridgeNotificationHelper.postTestNotification(context)
+            }
+        }
     )
     val smsLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions(),
@@ -134,6 +163,10 @@ fun DevicesTab(
                 grants[Manifest.permission.READ_SMS] == true &&
                 grants[Manifest.permission.SEND_SMS] == true
         }
+    )
+    val callLogLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+        onResult = { granted -> hasCallLogPerm = granted }
     )
 
     val recentCommands = (remoteCommandsState as? UiState.Success)?.data.orEmpty()
@@ -373,12 +406,20 @@ fun DevicesTab(
                             modifier = Modifier.testTag("perm_sms_chip"),
                         )
                         PermissionMiniChip(
+                            label = "Call Log",
+                            granted = hasCallLogPerm,
+                            icon = Icons.Filled.Call,
+                            onClick = {
+                                callLogLauncher.launch(Manifest.permission.READ_CALL_LOG)
+                            },
+                            modifier = Modifier.testTag("perm_call_log_chip"),
+                        )
+                        PermissionMiniChip(
                             label = "Notification Access",
                             granted = hasListenerAccess,
                             icon = Icons.Filled.NotificationsActive,
                             onClick = {
                                 DeviceTelemetryHelper.openNotificationListenerSettings(context)
-                                hasListenerAccess = DeviceTelemetryHelper.isNotificationListenerEnabled(context)
                             },
                             modifier = Modifier.testTag("perm_listener_chip"),
                         )
@@ -397,28 +438,52 @@ fun DevicesTab(
 
                     Spacer(modifier = Modifier.height(12.dp))
 
-                    Row(
+                    FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         OutlinedButton(
                             onClick = onOpenPassphraseDialog,
                             shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.weight(1f).testTag("change_passphrase_button"),
+                            modifier = Modifier.testTag("change_passphrase_button"),
                         ) {
                             Icon(Icons.Filled.EnhancedEncryption, null, Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
                             Text("E2EE Key")
                         }
+                        OutlinedButton(
+                            onClick = {
+                                val posted = BridgeNotificationHelper.postTestNotification(context)
+                                if (!posted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                    notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                }
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.testTag("test_alert_button"),
+                        ) {
+                            Icon(Icons.Filled.NotificationsActive, null, Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Test Alert")
+                        }
                         if (localSettings.syncMode.canActAsBridge) {
                             Button(
                                 onClick = onImportLocalSms,
                                 shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.weight(1f).testTag("import_local_sms_button"),
+                                modifier = Modifier.testTag("import_local_sms_button"),
                             ) {
                                 Icon(Icons.Filled.Download, null, Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text("Sync SMS")
+                            }
+                            Button(
+                                onClick = onImportLocalCallLogs,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.testTag("import_local_calls_button"),
+                            ) {
+                                Icon(Icons.Filled.Call, null, Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Sync Calls")
                             }
                         }
                     }
@@ -623,6 +688,16 @@ private fun RemotePhoneControlCard(
                     Icon(Icons.Filled.Download, null, Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("Pull SMS Inbox")
+                }
+                FilledTonalButton(
+                    onClick = { onSendCommand(RemoteCommandType.SYNC_CALL_LOG) },
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier.testTag("cmd_sync_calls_${device.id}"),
+                ) {
+                    Icon(Icons.Filled.Call, null, Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Sync Call Log")
                 }
                 FilledTonalButton(
                     onClick = { onSendCommand(RemoteCommandType.PING_RING) },

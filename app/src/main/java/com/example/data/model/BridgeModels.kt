@@ -77,6 +77,7 @@ enum class RingerModeState(val label: String) {
 
 enum class RemoteCommandType(val label: String, val description: String) {
     SYNC_SMS_INBOX("Import Recent SMS", "Pull recent texts from the linked device's SMS inbox"),
+    SYNC_CALL_LOG("Sync Call History", "Pull recent incoming, outgoing & missed calls"),
     PING_RING("Ring Device", "Play an audible chime on the linked device to locate it"),
     SET_RINGER_NORMAL("Ringer: Normal", "Switch the linked device's ringer to Normal"),
     SET_RINGER_VIBRATE("Ringer: Vibrate", "Switch the linked device's ringer to Vibrate"),
@@ -86,6 +87,20 @@ enum class RemoteCommandType(val label: String, val description: String) {
     companion object {
         fun fromRaw(raw: String?): RemoteCommandType =
             entries.firstOrNull { it.name == raw } ?: REFRESH_STATUS
+    }
+}
+
+enum class CallDirectionType(val label: String) {
+    INCOMING("Incoming"),
+    OUTGOING("Outgoing"),
+    MISSED("Missed"),
+    REJECTED("Declined"),
+    BLOCKED("Blocked"),
+    VOICEMAIL("Voicemail");
+
+    companion object {
+        fun fromRaw(raw: String?): CallDirectionType =
+            entries.firstOrNull { it.name == raw } ?: INCOMING
     }
 }
 
@@ -129,6 +144,7 @@ data class DeviceProfile(
     val alertsEnabled: Boolean = true,
     val smsSyncEnabled: Boolean = true,
     val notifSyncEnabled: Boolean = true,
+    val callLogSyncEnabled: Boolean = true,
     val liveSyncActive: Boolean = false,
     val platformModel: String = "",
     val batteryPercent: Long = -1L,
@@ -232,4 +248,23 @@ data class RemoteCommand(
 
     val parsedStatus: RemoteCommandStatus
         get() = RemoteCommandStatus.fromRaw(status)
+}
+
+@Keep
+@IgnoreExtraProperties
+data class SyncedCallLog(
+    @DocumentId val id: String = "",
+    val encryptedPhoneNumber: String = "",
+    val encryptedContactName: String = "",
+    val callType: String = CallDirectionType.INCOMING.name,
+    val durationSeconds: Long = 0L,
+    val callTimestampMillis: Long = 0L,
+    val sourceDeviceId: String = "",
+    val sourceDeviceName: String = "",
+    val read: Boolean = false,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+) {
+    val parsedCallType: CallDirectionType
+        get() = CallDirectionType.fromRaw(callType)
 }

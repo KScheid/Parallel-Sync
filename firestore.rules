@@ -45,6 +45,7 @@ service cloud.firestore {
              data.alertsEnabled is bool &&
              data.smsSyncEnabled is bool &&
              data.notifSyncEnabled is bool &&
+             (!('callLogSyncEnabled' in data) || data.callLogSyncEnabled is bool) &&
              data.liveSyncActive is bool &&
              data.platformModel is string && data.platformModel.size() >= 1 && data.platformModel.size() <= 80 &&
              data.batteryPercent is int && data.batteryPercent >= -1 && data.batteryPercent <= 100 &&
@@ -107,9 +108,22 @@ service cloud.firestore {
       return isValidId(data.targetDeviceId) &&
              isValidId(data.sourceDeviceId) &&
              data.sourceDeviceName is string && data.sourceDeviceName.size() >= 1 && data.sourceDeviceName.size() <= 60 &&
-             data.commandType in ['SYNC_SMS_INBOX', 'PING_RING', 'SET_RINGER_NORMAL', 'SET_RINGER_VIBRATE', 'SET_RINGER_SILENT', 'REFRESH_STATUS'] &&
+             data.commandType in ['SYNC_SMS_INBOX', 'SYNC_CALL_LOG', 'PING_RING', 'SET_RINGER_NORMAL', 'SET_RINGER_VIBRATE', 'SET_RINGER_SILENT', 'REFRESH_STATUS'] &&
              data.status in ['PENDING', 'EXECUTED', 'FAILED'] &&
              data.resultMessage is string && data.resultMessage.size() <= 240 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidSyncedCallLog(data) {
+      return data.encryptedPhoneNumber is string && data.encryptedPhoneNumber.size() >= 1 && data.encryptedPhoneNumber.size() <= 512 &&
+             data.encryptedContactName is string && data.encryptedContactName.size() >= 1 && data.encryptedContactName.size() <= 512 &&
+             data.callType in ['INCOMING', 'OUTGOING', 'MISSED', 'REJECTED', 'BLOCKED', 'VOICEMAIL'] &&
+             data.durationSeconds is int && data.durationSeconds >= 0 && data.durationSeconds <= 864000 &&
+             data.callTimestampMillis is int && data.callTimestampMillis >= 0 &&
+             isValidId(data.sourceDeviceId) &&
+             data.sourceDeviceName is string && data.sourceDeviceName.size() >= 1 && data.sourceDeviceName.size() <= 60 &&
+             data.read is bool &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -142,12 +156,12 @@ service cloud.firestore {
                        isValidId(deviceId) &&
                        incoming().keys().hasAll([
                          'name', 'syncMode', 'alertsEnabled', 'smsSyncEnabled', 'notifSyncEnabled',
-                         'liveSyncActive', 'platformModel', 'batteryPercent', 'charging',
+                         'callLogSyncEnabled', 'liveSyncActive', 'platformModel', 'batteryPercent', 'charging',
                          'ringerMode', 'networkType', 'lastSeenAt', 'createdAt', 'updatedAt'
                        ]) &&
                        incoming().keys().hasOnly([
                          'name', 'syncMode', 'alertsEnabled', 'smsSyncEnabled', 'notifSyncEnabled',
-                         'liveSyncActive', 'platformModel', 'batteryPercent', 'charging',
+                         'callLogSyncEnabled', 'liveSyncActive', 'platformModel', 'batteryPercent', 'charging',
                          'ringerMode', 'networkType', 'lastSeenAt', 'createdAt', 'updatedAt'
                        ]) &&
                        isValidDeviceProfile(incoming());
@@ -160,7 +174,7 @@ service cloud.firestore {
                          // Action: Update device config & telemetry
                          incoming().diff(existing()).affectedKeys().hasOnly([
                            'name', 'syncMode', 'alertsEnabled', 'smsSyncEnabled', 'notifSyncEnabled',
-                           'liveSyncActive', 'platformModel', 'batteryPercent', 'charging',
+                           'callLogSyncEnabled', 'liveSyncActive', 'platformModel', 'batteryPercent', 'charging',
                            'ringerMode', 'networkType', 'lastSeenAt', 'updatedAt'
                          ]) ||
                          // Action: Telemetry heartbeat
@@ -349,6 +363,37 @@ service cloud.firestore {
                        ]);
 
       allow delete: if isOwner(userId) && isValidId(commandId);
+    }
+
+    match /users/{userId}/callLogs/{callId} {
+      allow get: if isOwner(userId) && isValidId(callId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(callId) &&
+                       incoming().keys().hasAll([
+                         'encryptedPhoneNumber', 'encryptedContactName', 'callType',
+                         'durationSeconds', 'callTimestampMillis', 'sourceDeviceId',
+                         'sourceDeviceName', 'read', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'encryptedPhoneNumber', 'encryptedContactName', 'callType',
+                         'durationSeconds', 'callTimestampMillis', 'sourceDeviceId',
+                         'sourceDeviceName', 'read', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidSyncedCallLog(incoming());
+
+      allow update: if isOwner(userId) &&
+                       isValidId(callId) &&
+                       isValidSyncedCallLog(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().sourceDeviceId == existing().sourceDeviceId &&
+                       incoming().callTimestampMillis == existing().callTimestampMillis &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'read', 'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(callId);
     }
   }
 }

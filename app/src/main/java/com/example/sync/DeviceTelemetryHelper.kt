@@ -14,12 +14,14 @@ import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
+import android.provider.CallLog
 import android.provider.ContactsContract
 import android.provider.Settings
 import android.provider.Telephony
 import android.telephony.SmsManager
 import android.util.Log
 import androidx.core.content.ContextCompat
+import com.example.data.model.CallDirectionType
 import com.example.data.model.RingerModeState
 
 data class DeviceTelemetry(
@@ -34,6 +36,14 @@ data class LocalSmsEntry(
     val contactName: String,
     val body: String,
     val incoming: Boolean,
+    val dateMillis: Long,
+)
+
+data class LocalCallLogEntry(
+    val phoneNumber: String,
+    val contactName: String,
+    val callType: CallDirectionType,
+    val durationSeconds: Long,
     val dateMillis: Long,
 )
 
@@ -93,6 +103,10 @@ object DeviceTelemetryHelper {
 
     fun hasContactsPermission(context: Context): Boolean =
         ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) ==
+            PackageManager.PERMISSION_GRANTED
+
+    fun hasCallLogPermission(context: Context): Boolean =
+        ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CALL_LOG) ==
             PackageManager.PERMISSION_GRANTED
 
     fun isNotificationListenerEnabled(context: Context): Boolean {
@@ -219,6 +233,67 @@ object DeviceTelemetryHelper {
             Result.success(entries.reversed())
         } catch (e: Exception) {
             Log.e(TAG, "Failed reading SMS inbox", e)
+            Result.failure(e)
+        }
+    }
+
+    fun readRecentCallLogs(context: Context, limit: Int = 40): Result<List<LocalCallLogEntry>> {
+        if (!hasCallLogPermission(context)) {
+            return Result.failure(SecurityException("READ_CALL_LOG permission not granted on this device"))
+        }
+        return try {
+            val entries = mutableListOf<LocalCallLogEntry>()
+            val projection = arrayOf(
+                CallLog.Calls.NUMBER,
+                CallLog.Calls.CACHED_NAME,
+                CallLog.Calls.TYPE,
+                CallLog.Calls.DATE,
+                CallLog.Calls.DURATION,
+            )
+            context.contentResolver.query(
+                CallLog.Calls.CONTENT_URI,
+                projection,
+                null,
+                null,
+                "${CallLog.Calls.DATE} DESC"
+            )?.use { cursor ->
+                val numIdx = cursor.getColumnIndex(CallLog.Calls.NUMBER)
+                val nameIdx = cursor.getColumnIndex(CallLog.Calls.CACHED_NAME)
+                val typeIdx = cursor.getColumnIndex(CallLog.Calls.TYPE)
+                val dateIdx = cursor.getColumnIndex(CallLog.Calls.DATE)
+                val durIdx = cursor.getColumnIndex(CallLog.Calls.DURATION)
+                while (cursor.moveToNext() && entries.size < limit) {
+                    val rawNumber = if (numIdx >= 0) cursor.getString(numIdx).orEmpty().trim() else ""
+                    val number = rawNumber.ifEmpty { "Unknown Number" }
+                    val cachedName = if (nameIdx >= 0) cursor.getString(nameIdx).orEmpty().trim() else ""
+                    val contactName = cachedName.ifEmpty {
+                        if (rawNumber.isNotEmpty()) resolveContactName(context, rawNumber) else "Unknown Caller"
+                    }
+                    val rawType = if (typeIdx >= 0) cursor.getInt(typeIdx) else CallLog.Calls.INCOMING_TYPE
+                    val callType = when (rawType) {
+                        CallLog.Calls.OUTGOING_TYPE -> CallDirectionType.OUTGOING
+                        CallLog.Calls.MISSED_TYPE -> CallDirectionType.MISSED
+                        CallLog.Calls.REJECTED_TYPE -> CallDirectionType.REJECTED
+                        CallLog.Calls.BLOCKED_TYPE -> CallDirectionType.BLOCKED
+                        CallLog.Calls.VOICEMAIL_TYPE -> CallDirectionType.VOICEMAIL
+                        else -> CallDirectionType.INCOMING
+                    }
+                    val dateMillis = if (dateIdx >= 0) cursor.getLong(dateIdx).coerceAtLeast(0L) else 0L
+                    val duration = if (durIdx >= 0) cursor.getLong(durIdx).coerceIn(0L, 864000L) else 0L
+                    entries.add(
+                        LocalCallLogEntry(
+                            phoneNumber = number,
+                            contactName = contactName,
+                            callType = callType,
+                            durationSeconds = duration,
+                            dateMillis = dateMillis,
+                        )
+                    )
+                }
+            }
+            Result.success(entries)
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed reading call log", e)
             Result.failure(e)
         }
     }

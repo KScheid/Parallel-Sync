@@ -20,12 +20,14 @@ object BridgeNotificationHelper {
     const val CHANNEL_SYNC_STATUS = "bridgeline_sync_status"
     const val CHANNEL_MESSAGES = "bridgeline_messages"
     const val CHANNEL_APP_NOTIFS = "bridgeline_app_notifications"
+    const val CHANNEL_CALL_LOGS = "bridgeline_call_logs"
 
     const val FOREGROUND_NOTIFICATION_ID = 1001
     const val EXTRA_OPEN_TAB = "extra_open_tab"
     const val EXTRA_THREAD_ID = "extra_thread_id"
 
     const val TAB_MESSAGES = "messages"
+    const val TAB_CALLS = "calls"
     const val TAB_NOTIFICATIONS = "notifications"
     const val TAB_REMOTE = "remote"
 
@@ -38,7 +40,7 @@ object BridgeNotificationHelper {
             "Parallel Live Sync",
             NotificationManager.IMPORTANCE_LOW
         ).apply {
-            description = "Persistent status while encrypted SMS & notification sync is active."
+            description = "Persistent status while encrypted SMS, call log & notification sync is active."
             setShowBadge(false)
         }
 
@@ -60,13 +62,24 @@ object BridgeNotificationHelper {
         ).apply {
             description = "Notifications mirrored from apps on your paired phone."
             enableVibration(true)
-            vibrationPattern = longArrayOf(0L, 140L)
+            vibrationPattern = longArrayOf(0L, 160L)
+            lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+        }
+
+        val callLogChannel = NotificationChannel(
+            CHANNEL_CALL_LOGS,
+            "Synced Call History",
+            NotificationManager.IMPORTANCE_DEFAULT
+        ).apply {
+            description = "Updates when new missed or incoming calls appear on your paired phone."
+            enableVibration(true)
             lockscreenVisibility = Notification.VISIBILITY_PRIVATE
         }
 
         manager.createNotificationChannel(syncChannel)
         manager.createNotificationChannel(msgChannel)
         manager.createNotificationChannel(appNotifChannel)
+        manager.createNotificationChannel(callLogChannel)
     }
 
     fun buildForegroundNotification(
@@ -89,7 +102,7 @@ object BridgeNotificationHelper {
 
         val lockLabel = if (e2eeUnlocked) "AES-256 Encrypted" else "Passphrase Locked"
         return NotificationCompat.Builder(context, CHANNEL_SYNC_STATUS)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_parallel)
             .setContentTitle("Parallel Active — $deviceName")
             .setContentText("$syncModeLabel • $lockLabel")
             .setOngoing(true)
@@ -121,7 +134,7 @@ object BridgeNotificationHelper {
         )
 
         val notification = NotificationCompat.Builder(context, CHANNEL_MESSAGES)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_parallel)
             .setContentTitle(title)
             .setContentText(preview)
             .setStyle(NotificationCompat.BigTextStyle().bigText(preview))
@@ -164,12 +177,14 @@ object BridgeNotificationHelper {
         val content = body.ifBlank { "Notification from $appName on $sourceDeviceName" }
 
         val notification = NotificationCompat.Builder(context, CHANNEL_APP_NOTIFS)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_parallel)
             .setContentTitle(header)
             .setContentText(content)
             .setStyle(NotificationCompat.BigTextStyle().bigText(content))
             .setSubText("via $sourceDeviceName")
             .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setDefaults(NotificationCompat.DEFAULT_ALL)
             .setAutoCancel(true)
             .setContentIntent(pendingIntent)
             .build()
@@ -180,12 +195,77 @@ object BridgeNotificationHelper {
         )
     }
 
+    fun postCallLogNotification(
+        context: Context,
+        callId: String,
+        title: String,
+        body: String,
+    ) {
+        if (!canPostNotifications(context)) return
+        ensureChannels(context)
+
+        val openIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_OPEN_TAB, TAB_CALLS)
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            callId.hashCode(),
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val notification = NotificationCompat.Builder(context, CHANNEL_CALL_LOGS)
+            .setSmallIcon(R.drawable.ic_stat_parallel)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setDefaults(NotificationCompat.DEFAULT_ALL)
+            .setAutoCancel(true)
+            .setContentIntent(pendingIntent)
+            .build()
+
+        NotificationManagerCompat.from(context).notify(
+            5000 + (callId.hashCode() and 0x7FFF),
+            notification
+        )
+    }
+
+    fun postTestNotification(context: Context): Boolean {
+        if (!canPostNotifications(context)) return false
+        ensureChannels(context)
+        val openIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_OPEN_TAB, TAB_NOTIFICATIONS)
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            999,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val notification = NotificationCompat.Builder(context, CHANNEL_APP_NOTIFS)
+            .setSmallIcon(R.drawable.ic_stat_parallel)
+            .setContentTitle("Parallel Alerts Working")
+            .setContentText("Notifications from your linked phone will appear just like this.")
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setDefaults(NotificationCompat.DEFAULT_ALL)
+            .setAutoCancel(true)
+            .setContentIntent(pendingIntent)
+            .build()
+        NotificationManagerCompat.from(context).notify(9001, notification)
+        return true
+    }
+
     fun canPostNotifications(context: Context): Boolean {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             ContextCompat.checkSelfPermission(
                 context,
                 Manifest.permission.POST_NOTIFICATIONS
-            ) == PackageManager.PERMISSION_GRANTED
+            ) == PackageManager.PERMISSION_GRANTED &&
+                NotificationManagerCompat.from(context).areNotificationsEnabled()
         } else {
             NotificationManagerCompat.from(context).areNotificationsEnabled()
         }

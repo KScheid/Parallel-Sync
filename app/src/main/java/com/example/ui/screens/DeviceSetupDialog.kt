@@ -22,6 +22,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.CallMade
 import androidx.compose.material.icons.automirrored.filled.CallReceived
+import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.EnhancedEncryption
 import androidx.compose.material.icons.filled.NotificationsActive
@@ -61,6 +62,11 @@ import com.example.data.model.SyncMode
 import com.example.sync.BridgeNotificationHelper
 import com.example.sync.DeviceTelemetryHelper
 
+import androidx.compose.runtime.DisposableEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DeviceSetupDialog(
@@ -75,17 +81,20 @@ fun DeviceSetupDialog(
         alertsEnabled: Boolean,
         smsSyncEnabled: Boolean,
         notifSyncEnabled: Boolean,
+        callLogSyncEnabled: Boolean,
         e2eePassphrase: String,
         startLiveSync: Boolean,
         saveToPasswordManager: Boolean,
     ) -> Unit,
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     var deviceName by remember(initialSettings) { mutableStateOf(initialSettings.deviceName) }
     var selectedMode by remember(initialSettings) { mutableStateOf(initialSettings.syncMode) }
     var alertsEnabled by remember(initialSettings) { mutableStateOf(initialSettings.alertsEnabled) }
     var smsSyncEnabled by remember(initialSettings) { mutableStateOf(initialSettings.smsSyncEnabled) }
     var notifSyncEnabled by remember(initialSettings) { mutableStateOf(initialSettings.notifSyncEnabled) }
+    var callLogSyncEnabled by remember(initialSettings) { mutableStateOf(initialSettings.callLogSyncEnabled) }
     var passphrase by remember(initialSettings) { mutableStateOf(initialSettings.e2eePassphrase) }
     var offerSaveToPasswordManager by remember(hasExistingCloudVault) { mutableStateOf(!hasExistingCloudVault) }
     var startLiveSync by remember(initialSettings) { mutableStateOf(true) }
@@ -98,8 +107,24 @@ fun DeviceSetupDialog(
                 DeviceTelemetryHelper.hasSmsSendPermission(context)
         )
     }
+    var hasCallLogPerm by remember { mutableStateOf(DeviceTelemetryHelper.hasCallLogPermission(context)) }
     var hasListenerAccess by remember {
         mutableStateOf(DeviceTelemetryHelper.isNotificationListenerEnabled(context))
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                hasNotifPerm = BridgeNotificationHelper.canPostNotifications(context)
+                hasSmsPerms = DeviceTelemetryHelper.hasSmsReceivePermission(context) &&
+                    DeviceTelemetryHelper.hasSmsReadPermission(context) &&
+                    DeviceTelemetryHelper.hasSmsSendPermission(context)
+                hasCallLogPerm = DeviceTelemetryHelper.hasCallLogPermission(context)
+                hasListenerAccess = DeviceTelemetryHelper.isNotificationListenerEnabled(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     val notifLauncher = rememberLauncherForActivityResult(
@@ -112,7 +137,13 @@ fun DeviceSetupDialog(
             hasSmsPerms = grants[Manifest.permission.RECEIVE_SMS] == true &&
                 grants[Manifest.permission.READ_SMS] == true &&
                 grants[Manifest.permission.SEND_SMS] == true
+            hasCallLogPerm = grants[Manifest.permission.READ_CALL_LOG] == true ||
+                DeviceTelemetryHelper.hasCallLogPermission(context)
         }
+    )
+    val callLogLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+        onResult = { granted -> hasCallLogPerm = granted }
     )
 
     Dialog(
@@ -364,7 +395,6 @@ fun DeviceSetupDialog(
                                 OutlinedButton(
                                     onClick = {
                                         DeviceTelemetryHelper.openNotificationListenerSettings(context)
-                                        hasListenerAccess = DeviceTelemetryHelper.isNotificationListenerEnabled(context)
                                     },
                                     shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier.testTag("open_notif_listener_settings_button"),
@@ -373,11 +403,49 @@ fun DeviceSetupDialog(
                                     Spacer(Modifier.width(8.dp))
                                     Text("Enable Notification Access")
                                 }
+                                Text(
+                                    text = "Tip: If Parallel is greyed out after sideloading, open Android Settings → Apps → Parallel → ⋮ → Allow restricted settings.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
                             } else {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Icon(Icons.Filled.CheckCircle, null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(6.dp))
                                     Text("Notification Access enabled", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+                                }
+                            }
+
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Call History Sync", style = MaterialTheme.typography.titleSmall)
+                                    Text(
+                                        "Sync incoming, outgoing & missed call logs",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Switch(
+                                    checked = callLogSyncEnabled,
+                                    onCheckedChange = { callLogSyncEnabled = it },
+                                    modifier = Modifier.testTag("toggle_call_log_sync"),
+                                )
+                            }
+                            if (!hasCallLogPerm) {
+                                OutlinedButton(
+                                    onClick = { callLogLauncher.launch(Manifest.permission.READ_CALL_LOG) },
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.testTag("grant_call_log_permission_button"),
+                                ) {
+                                    Icon(Icons.Filled.Call, null, Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Grant Call Log Permission")
+                                }
+                            } else {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Filled.CheckCircle, null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Call Log permission granted", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
                                 }
                             }
                         }
@@ -423,6 +491,7 @@ fun DeviceSetupDialog(
                                 alertsEnabled,
                                 smsSyncEnabled,
                                 notifSyncEnabled,
+                                callLogSyncEnabled,
                                 passphrase.trim(),
                                 startLiveSync,
                                 offerSaveToPasswordManager && !hasExistingCloudVault,
