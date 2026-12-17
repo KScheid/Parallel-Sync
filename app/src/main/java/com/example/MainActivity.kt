@@ -607,7 +607,7 @@ private fun PassphraseUnlockDialog(
                     text = if (hasExistingCloudVault) {
                         "Fill from your password manager or enter the shared key from your other phone."
                     } else {
-                        "Generate or enter a passphrase (min 6 characters) to end-to-end encrypt all synced texts and notifications."
+                        "Generate or enter a passphrase (min 6 characters) to encrypt the text of synced messages and notifications."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

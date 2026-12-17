@@ -202,7 +202,7 @@ fun MessagesTab(
                         EmptyStatePanel(
                             icon = Icons.AutoMirrored.Filled.Chat,
                             title = "Select a phone number",
-                            description = "Pick any synced SMS conversation to chat remotely through your paired phone with AES-256 encryption.",
+                            description = "Pick any synced SMS conversation to chat remotely through your paired phone.",
                         )
                     }
                 }
@@ -703,7 +703,7 @@ private fun PhoneNumberChatScreen(
                                             modifier = Modifier.size(14.dp),
                                         )
                                         Text(
-                                            text = "AES-256-GCM encrypted SMS bridge for ${thread.phoneNumber}",
+                                            text = "Synced message text is encrypted. Phone numbers aren't.",
                                             style = BridgeMonoSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
@@ -931,7 +931,7 @@ private fun NewRemoteSmsSheet(
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "Start a text conversation with any phone number. Your message is encrypted over the network and sent via your paired phone's SIM.",
+                text = "Start a text conversation with any phone number. The message text is encrypted until it reaches your paired phone, which sends it as a regular SMS.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

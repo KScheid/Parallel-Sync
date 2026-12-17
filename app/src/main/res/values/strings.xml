@@ -1,7 +1,7 @@
 <resources>
     <string name="app_name">Parallel</string>
     <string name="notification_listener_label">Parallel Notification Sync</string>
-    <string name="tagline">Encrypted SMS sync, app notifications &amp; remote control</string>
+    <string name="tagline">SMS sync, app notifications &amp; remote control</string>
     <string name="sign_in_google">Sign in with Google</string>
     <string name="sign_out">Sign Out</string>
     <string name="nav_messages">Chats</string>

@@ -126,7 +126,7 @@ fun CallsTab(
                     color = MaterialTheme.colorScheme.onBackground,
                 )
                 Text(
-                    text = "End-to-end encrypted log synced from paired phones",
+                    text = "Synced from paired phones. Names and numbers are encrypted.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

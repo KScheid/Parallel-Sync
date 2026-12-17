@@ -156,7 +156,7 @@ fun AuthScreen(
             Spacer(modifier = Modifier.height(22.dp))
 
             Text(
-                text = "Encrypted SMS chat & remote phone control.",
+                text = "Two-phone SMS chat & remote phone control.",
                 style = MaterialTheme.typography.headlineMedium,
                 color = MaterialTheme.colorScheme.onBackground,
                 modifier = Modifier.fillMaxWidth(),
@@ -165,7 +165,7 @@ fun AuthScreen(
             Spacer(modifier = Modifier.height(8.dp))
 
             Text(
-                text = "Text through your linked phone from anywhere with AES-256 encryption, browse notification history grouped by app with per-app toggles, and remotely control your other device—no self-hosted server needed.",
+                text = "Text through your linked phone from anywhere, browse notification history grouped by app with per-app toggles, and remotely control your other device—no self-hosted server needed.",
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.fillMaxWidth(),
@@ -181,8 +181,8 @@ fun AuthScreen(
             Spacer(modifier = Modifier.height(10.dp))
             FeatureHighlightRow(
                 icon = Icons.Filled.EnhancedEncryption,
-                title = "End-to-End AES-256-GCM Encrypted",
-                description = "Your passphrase encrypts texts and notifications before they ever leave your phone.",
+                title = "Encrypted Message Content",
+                description = "Your passphrase encrypts message and notification text before it leaves your phone. Phone numbers in chats are not encrypted.",
             )
             Spacer(modifier = Modifier.height(10.dp))
             FeatureHighlightRow(
