@@ -10,7 +10,7 @@
     <string name="nav_remote">Remote</string>
     <string name="action_new_chat">New Chat</string>
     <string name="empty_messages_title">No synced text chats yet</string>
-    <string name="empty_messages_body">Start a new chat to text any phone number remotely through a linked SIM, or import recent SMS messages from the Remote tab.</string>
+    <string name="empty_messages_body">Start a new chat to text any phone number through your paired phone, or pull recent texts from your paired phone tab.</string>
     <string name="empty_calls_title">No synced call history yet</string>
     <string name="empty_calls_body">Grant Call Log permission on your sending phone to mirror incoming, outgoing, and missed calls automatically.</string>
     <string name="empty_notifs_title">No synced notifications yet</string>

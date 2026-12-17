@@ -72,21 +72,21 @@ fun EncryptionStatusBanner(
         ) {
             Icon(
                 imageVector = Icons.Filled.LockOpen,
-                contentDescription = "Encryption locked",
+                contentDescription = "Passphrase needed",
                 modifier = Modifier.size(20.dp),
             )
             Spacer(modifier = Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = if (vaultStatus == VaultStatus.WRONG_PASSPHRASE) {
-                        "Passphrase mismatch"
+                        "Passphrase doesn't match"
                     } else {
-                        "Set encryption passphrase"
+                        "Enter your passphrase"
                     },
                     style = MaterialTheme.typography.titleSmall,
                 )
                 Text(
-                    text = "Tap to enter the same AES-256 passphrase used on your other phone.",
+                    text = "Tap to enter the same passphrase used on your other phone.",
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
@@ -122,11 +122,11 @@ fun E2eeBadge(
         ) {
             Icon(
                 imageVector = Icons.Filled.EnhancedEncryption,
-                contentDescription = if (unlocked) "End-to-end encrypted" else "Encryption locked",
+                contentDescription = if (unlocked) "Encrypted" else "Locked",
                 modifier = Modifier.size(13.dp),
             )
             Text(
-                text = if (unlocked) "E2EE" else "LOCKED",
+                text = if (unlocked) "Encrypted" else "Locked",
                 style = BridgeMonoSmall,
             )
         }
@@ -259,8 +259,14 @@ fun StatusPill(
 }
 
 fun formatRelativeTimestamp(timestamp: Timestamp?): String {
-    val date = timestamp?.toDate() ?: return "Just now"
-    val diffMs = System.currentTimeMillis() - date.time
+    val millis = timestamp?.toDate()?.time ?: return "Just now"
+    return formatRelativeMillis(millis)
+}
+
+fun formatRelativeMillis(millis: Long, fallback: Timestamp? = null): String {
+    val resolvedMillis = if (millis > 0L) millis else (fallback?.toDate()?.time ?: return "Just now")
+    val date = Date(resolvedMillis)
+    val diffMs = System.currentTimeMillis() - resolvedMillis
     return when {
         diffMs < 45_000L -> "Just now"
         diffMs < 3_600_000L -> "${(diffMs / 60_000L).coerceAtLeast(1)}m ago"
@@ -280,6 +286,17 @@ fun contactInitials(name: String, phone: String): String {
 }
 
 fun formatClockTime(timestamp: Timestamp?): String {
-    val date = timestamp?.toDate() ?: Date()
-    return SimpleDateFormat("h:mm a", Locale.getDefault()).format(date)
+    val millis = timestamp?.toDate()?.time ?: System.currentTimeMillis()
+    return formatClockMillis(millis)
+}
+
+fun formatClockMillis(millis: Long, fallback: Timestamp? = null): String {
+    val resolvedMillis = if (millis > 0L) millis else (fallback?.toDate()?.time ?: System.currentTimeMillis())
+    val date = Date(resolvedMillis)
+    val diffMs = System.currentTimeMillis() - resolvedMillis
+    return if (diffMs < 86_400_000L) {
+        SimpleDateFormat("h:mm a", Locale.getDefault()).format(date)
+    } else {
+        SimpleDateFormat("MMM d, h:mm a", Locale.getDefault()).format(date)
+    }
 }

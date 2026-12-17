@@ -13,7 +13,8 @@ import kotlinx.coroutines.launch
 
 class BootSyncReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
-        if (intent?.action != Intent.ACTION_BOOT_COMPLETED) return
+        val action = intent?.action
+        if (action != Intent.ACTION_BOOT_COMPLETED && action != Intent.ACTION_MY_PACKAGE_REPLACED) return
         val pendingResult = goAsync()
         val appContext = context.applicationContext
 
@@ -26,7 +27,7 @@ class BootSyncReceiver : BroadcastReceiver() {
                     BridgeLineSyncService.start(appContext)
                 }
             } catch (e: Exception) {
-                Log.w("BootSyncReceiver", "Could not resume sync service on boot: ${e.message}")
+                Log.w("BootSyncReceiver", "Could not resume sync service: ${e.message}")
             } finally {
                 pendingResult.finish()
             }

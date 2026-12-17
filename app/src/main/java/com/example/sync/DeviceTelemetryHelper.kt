@@ -14,6 +14,7 @@ import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
+import android.os.PowerManager
 import android.provider.CallLog
 import android.provider.ContactsContract
 import android.provider.Settings
@@ -134,6 +135,62 @@ object DeviceTelemetryHelper {
             Log.w(TAG, "Unable to open notification listener settings: ${e.message}")
         }
     }
+
+    fun openAppInfoSettings(context: Context) {
+        val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+            data = Uri.fromParts("package", context.packageName, null)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        try {
+            context.startActivity(intent)
+        } catch (e: Exception) {
+            Log.w(TAG, "Unable to open app info settings: ${e.message}")
+        }
+    }
+
+    fun isIgnoringBatteryOptimizations(context: Context): Boolean {
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return true
+        return pm.isIgnoringBatteryOptimizations(context.packageName)
+    }
+
+    @android.annotation.SuppressLint("BatteryLife")
+    fun requestIgnoreBatteryOptimizations(context: Context) {
+        val directIntent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+            data = Uri.parse("package:${context.packageName}")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        try {
+            context.startActivity(directIntent)
+        } catch (_: Exception) {
+            try {
+                val fallback = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(fallback)
+            } catch (e: Exception) {
+                Log.w(TAG, "Unable to open battery optimization settings: ${e.message}")
+            }
+        }
+    }
+
+    fun isSmsAppPackage(context: Context, packageName: String): Boolean {
+        val defaultSmsPkg = try {
+            Telephony.Sms.getDefaultSmsPackage(context)
+        } catch (_: Exception) {
+            null
+        }
+        if (!defaultSmsPkg.isNullOrBlank() && defaultSmsPkg.equals(packageName, ignoreCase = true)) {
+            return true
+        }
+        return packageName in KNOWN_SMS_PACKAGES
+    }
+
+    private val KNOWN_SMS_PACKAGES = setOf(
+        "com.google.android.apps.messaging",
+        "com.samsung.android.messaging",
+        "com.android.mms",
+        "com.android.messaging",
+    )
 
     fun resolveContactName(context: Context, phoneNumber: String): String {
         val clean = phoneNumber.trim()

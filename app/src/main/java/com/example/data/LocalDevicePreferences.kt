@@ -24,6 +24,9 @@ data class LocalDeviceSettings(
     val deviceName: String,
     val syncMode: SyncMode,
     val alertsEnabled: Boolean,
+    val smsAlertsEnabled: Boolean = true,
+    val missedCallAlertsEnabled: Boolean = true,
+    val appNotifAlertsEnabled: Boolean = true,
     val smsSyncEnabled: Boolean,
     val notifSyncEnabled: Boolean,
     val callLogSyncEnabled: Boolean,
@@ -43,6 +46,9 @@ class LocalDevicePreferences(private val context: Context) {
             deviceName = prefs[KEY_DEVICE_NAME] ?: defaultDeviceName(),
             syncMode = SyncMode.fromRaw(prefs[KEY_SYNC_MODE]),
             alertsEnabled = prefs[KEY_ALERTS_ENABLED] ?: true,
+            smsAlertsEnabled = prefs[KEY_SMS_ALERTS_ENABLED] ?: true,
+            missedCallAlertsEnabled = prefs[KEY_MISSED_CALL_ALERTS_ENABLED] ?: true,
+            appNotifAlertsEnabled = prefs[KEY_APP_NOTIF_ALERTS_ENABLED] ?: true,
             smsSyncEnabled = prefs[KEY_SMS_SYNC_ENABLED] ?: true,
             notifSyncEnabled = prefs[KEY_NOTIF_SYNC_ENABLED] ?: true,
             callLogSyncEnabled = prefs[KEY_CALL_LOG_SYNC_ENABLED] ?: true,
@@ -95,6 +101,32 @@ class LocalDevicePreferences(private val context: Context) {
         }
     }
 
+    suspend fun setAlertPreferences(
+        alertsEnabled: Boolean? = null,
+        smsAlertsEnabled: Boolean? = null,
+        missedCallAlertsEnabled: Boolean? = null,
+        appNotifAlertsEnabled: Boolean? = null,
+    ) {
+        dataStore.edit { prefs ->
+            alertsEnabled?.let { prefs[KEY_ALERTS_ENABLED] = it }
+            smsAlertsEnabled?.let { prefs[KEY_SMS_ALERTS_ENABLED] = it }
+            missedCallAlertsEnabled?.let { prefs[KEY_MISSED_CALL_ALERTS_ENABLED] = it }
+            appNotifAlertsEnabled?.let { prefs[KEY_APP_NOTIF_ALERTS_ENABLED] = it }
+        }
+    }
+
+    suspend fun setSharingPreferences(
+        smsSyncEnabled: Boolean? = null,
+        notifSyncEnabled: Boolean? = null,
+        callLogSyncEnabled: Boolean? = null,
+    ) {
+        dataStore.edit { prefs ->
+            smsSyncEnabled?.let { prefs[KEY_SMS_SYNC_ENABLED] = it }
+            notifSyncEnabled?.let { prefs[KEY_NOTIF_SYNC_ENABLED] = it }
+            callLogSyncEnabled?.let { prefs[KEY_CALL_LOG_SYNC_ENABLED] = it }
+        }
+    }
+
     suspend fun savePassphrase(passphrase: String) {
         dataStore.edit { prefs ->
             prefs[KEY_E2EE_PASSPHRASE] = passphrase
@@ -118,6 +150,9 @@ class LocalDevicePreferences(private val context: Context) {
         private val KEY_DEVICE_NAME = stringPreferencesKey("device_name")
         private val KEY_SYNC_MODE = stringPreferencesKey("sync_mode")
         private val KEY_ALERTS_ENABLED = booleanPreferencesKey("alerts_enabled")
+        private val KEY_SMS_ALERTS_ENABLED = booleanPreferencesKey("sms_alerts_enabled")
+        private val KEY_MISSED_CALL_ALERTS_ENABLED = booleanPreferencesKey("missed_call_alerts_enabled")
+        private val KEY_APP_NOTIF_ALERTS_ENABLED = booleanPreferencesKey("app_notif_alerts_enabled")
         private val KEY_SMS_SYNC_ENABLED = booleanPreferencesKey("sms_sync_enabled")
         private val KEY_NOTIF_SYNC_ENABLED = booleanPreferencesKey("notif_sync_enabled")
         private val KEY_CALL_LOG_SYNC_ENABLED = booleanPreferencesKey("call_log_sync_enabled")

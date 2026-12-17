@@ -29,9 +29,12 @@ import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Voicemail
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -41,8 +44,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -83,14 +86,20 @@ fun CallsTab(
     canSyncLocalCalls: Boolean,
     onSyncLocalCalls: () -> Unit,
     onMarkCallRead: (String) -> Unit,
+    onMarkAllCallsRead: () -> Unit,
     onDeleteCall: (String) -> Unit,
     onClearAllCalls: () -> Unit,
     onTextNumber: (phoneNumber: String, contactName: String) -> Unit,
+    onOpenSettings: () -> Unit,
 ) {
     var searchQuery by remember { mutableStateOf("") }
     var activeFilter by remember { mutableStateOf(CallFilter.ALL) }
+    var showClearAllConfirm by remember { mutableStateOf(false) }
 
     val allCalls = (callLogsState as? UiState.Success)?.data.orEmpty()
+    val unreadMissedCount = remember(allCalls) {
+        allCalls.count { !it.read && it.parsedCallType == CallDirectionType.MISSED }
+    }
 
     val filteredCalls = remember(allCalls, searchQuery, activeFilter, e2eeKey) {
         allCalls.filter { call ->
@@ -117,7 +126,7 @@ fun CallsTab(
             horizontalArrangement = Arrangement.SpaceBetween,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 12.dp),
+                .padding(start = 20.dp, end = 8.dp, top = 12.dp, bottom = 8.dp),
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -131,22 +140,34 @@ fun CallsTab(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (unreadMissedCount > 0) {
+                    IconButton(
+                        onClick = onMarkAllCallsRead,
+                        modifier = Modifier.testTag("mark_all_calls_read_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.DoneAll,
+                            contentDescription = "Mark missed calls as read",
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
                 if (canSyncLocalCalls) {
                     OutlinedButton(
                         onClick = onSyncLocalCalls,
                         shape = RoundedCornerShape(12.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                         modifier = Modifier.testTag("sync_local_calls_button"),
                     ) {
                         Icon(Icons.Filled.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
+                        Spacer(Modifier.width(5.dp))
                         Text("Sync")
                     }
                 }
                 if (allCalls.isNotEmpty()) {
                     IconButton(
-                        onClick = onClearAllCalls,
+                        onClick = { showClearAllConfirm = true },
                         modifier = Modifier.testTag("clear_all_calls_button"),
                     ) {
                         Icon(
@@ -155,6 +176,15 @@ fun CallsTab(
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
+                }
+                IconButton(
+                    onClick = onOpenSettings,
+                    modifier = Modifier.testTag("open_settings_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Settings,
+                        contentDescription = "Settings",
+                    )
                 }
             }
         }
@@ -214,7 +244,7 @@ fun CallsTab(
                         description = if (allCalls.isEmpty()) {
                             stringResource(R.string.empty_calls_body)
                         } else {
-                            "No call logs match your current search or filter."
+                            "No calls match your current search or filter."
                         },
                         actionLabel = if (allCalls.isEmpty() && canSyncLocalCalls) "Sync This Phone's Calls" else null,
                         onActionClick = if (allCalls.isEmpty() && canSyncLocalCalls) onSyncLocalCalls else null,
@@ -239,6 +269,29 @@ fun CallsTab(
                 }
             }
         }
+    }
+
+    if (showClearAllConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearAllConfirm = false },
+            title = { Text("Clear all call history?") },
+            text = { Text("This deletes all synced calls from Parallel across your paired phones. It won't delete calls from your phone's own dialer.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showClearAllConfirm = false
+                        onClearAllCalls()
+                    }
+                ) {
+                    Text("Clear All", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearAllConfirm = false }) {
+                    Text("Cancel")
+                }
+            },
+        )
     }
 }
 

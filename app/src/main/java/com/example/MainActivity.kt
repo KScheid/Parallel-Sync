@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
@@ -30,10 +29,10 @@ import androidx.compose.material.icons.automirrored.outlined.Chat
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.NotificationsActive
-import androidx.compose.material.icons.filled.SettingsRemote
+import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material.icons.outlined.Notifications
-import androidx.compose.material.icons.outlined.SettingsRemote
+import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -45,8 +44,10 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -63,6 +64,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.Lifecycle
@@ -78,7 +80,6 @@ import com.example.auth.PasswordSaveOutcome
 import com.example.auth.authStateFlow
 import com.example.auth.saveEncryptionKeyToPasswordManager
 import com.example.auth.signOutFromBridgeLine
-import kotlinx.coroutines.launch
 import com.example.data.BridgeLineRepository
 import com.example.data.LocalDevicePreferences
 import com.example.data.model.CallDirectionType
@@ -89,7 +90,6 @@ import com.example.sync.BridgeNotificationHelper
 import com.example.sync.DeviceTelemetryHelper
 import com.example.ui.AppDestination
 import com.example.ui.BridgeLineViewModel
-import com.example.ui.VaultStatus
 import com.example.ui.components.EncryptionStatusBanner
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.CallsTab
@@ -97,10 +97,12 @@ import com.example.ui.screens.DeviceSetupDialog
 import com.example.ui.screens.DevicesTab
 import com.example.ui.screens.MessagesTab
 import com.example.ui.screens.NotificationsTab
+import com.example.ui.screens.SettingsScreen
 import com.example.ui.theme.BridgeLineTheme
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
@@ -218,9 +220,12 @@ private fun AuthenticatedBridgeLineApp(
     val selectedThreadId by viewModel.selectedThreadId.collectAsStateWithLifecycle()
     val draftChatRecipient by viewModel.draftChatRecipient.collectAsStateWithLifecycle()
     val selectedMessagesState by viewModel.selectedThreadMessagesState.collectAsStateWithLifecycle()
-    val snackbarMessage by viewModel.snackbarMessage.collectAsStateWithLifecycle()
+    val pendingDeletedNotifIds by viewModel.pendingDeletedNotifIds.collectAsStateWithLifecycle()
+    val pendingDeletedCallIds by viewModel.pendingDeletedCallIds.collectAsStateWithLifecycle()
+    val snackbarEvent by viewModel.snackbarEvent.collectAsStateWithLifecycle()
 
     var currentDestination by remember { mutableStateOf(AppDestination.MESSAGES) }
+    var showSettingsScreen by remember { mutableStateOf(false) }
     var showEditDeviceDialog by remember { mutableStateOf(false) }
     var showPassphraseDialog by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
@@ -234,6 +239,7 @@ private fun AuthenticatedBridgeLineApp(
             if (event == Lifecycle.Event.ON_RESUME) {
                 hasPostNotifPerm = BridgeNotificationHelper.canPostNotifications(context)
                 hasListenerAccess = DeviceTelemetryHelper.isNotificationListenerEnabled(context)
+                viewModel.refreshPermissionsAndObservers(context)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -247,7 +253,7 @@ private fun AuthenticatedBridgeLineApp(
         }
     )
 
-    // Automatically keep foreground sync listener running on configured phones (e.g. after app update or restart)
+    // Keep foreground sync listener running automatically on configured phones
     LaunchedEffect(localSettings.setupCompleted, localSettings.liveSyncEnabled) {
         if (localSettings.setupCompleted &&
             localSettings.liveSyncEnabled &&
@@ -257,14 +263,25 @@ private fun AuthenticatedBridgeLineApp(
         }
     }
 
-    LaunchedEffect(snackbarMessage) {
-        val msg = snackbarMessage ?: return@LaunchedEffect
-        snackbarHostState.showSnackbar(msg)
-        viewModel.clearSnackbar()
+    LaunchedEffect(snackbarEvent?.id) {
+        val event = snackbarEvent ?: return@LaunchedEffect
+        val result = snackbarHostState.showSnackbar(
+            message = event.message,
+            actionLabel = event.actionLabel,
+            withDismissAction = event.actionLabel != null,
+            duration = SnackbarDuration.Short,
+        )
+        if (result == SnackbarResult.ActionPerformed) {
+            event.onAction?.invoke()
+        } else {
+            event.onDismiss?.invoke()
+        }
+        viewModel.clearSnackbar(event.id)
     }
 
     LaunchedEffect(deepLinkTab, deepLinkThreadId) {
         if (!deepLinkTab.isNullOrBlank()) {
+            showSettingsScreen = false
             currentDestination = when (deepLinkTab) {
                 BridgeNotificationHelper.TAB_CALLS -> AppDestination.CALLS
                 BridgeNotificationHelper.TAB_NOTIFICATIONS -> AppDestination.NOTIFICATIONS
@@ -273,6 +290,7 @@ private fun AuthenticatedBridgeLineApp(
             }
         }
         if (!deepLinkThreadId.isNullOrBlank()) {
+            showSettingsScreen = false
             viewModel.selectThread(deepLinkThreadId)
         }
         if (deepLinkTab != null || deepLinkThreadId != null) {
@@ -280,187 +298,251 @@ private fun AuthenticatedBridgeLineApp(
         }
     }
 
+    val visibleNotificationsState = remember(notificationsState, pendingDeletedNotifIds) {
+        when (val s = notificationsState) {
+            is UiState.Success -> {
+                if (pendingDeletedNotifIds.isEmpty()) s
+                else UiState.Success(s.data.filterNot { it.id in pendingDeletedNotifIds })
+            }
+            else -> s
+        }
+    }
+    val visibleCallLogsState = remember(callLogsState, pendingDeletedCallIds) {
+        when (val s = callLogsState) {
+            is UiState.Success -> {
+                if (pendingDeletedCallIds.isEmpty()) s
+                else UiState.Success(s.data.filterNot { it.id in pendingDeletedCallIds })
+            }
+            else -> s
+        }
+    }
+
     val unreadMessagesCount = remember(threadsState) {
         (threadsState as? UiState.Success)?.data?.sumOf { it.unreadCount } ?: 0L
     }
-    val unreadMissedCallsCount = remember(callLogsState) {
-        (callLogsState as? UiState.Success)?.data?.count {
+    val unreadMissedCallsCount = remember(visibleCallLogsState) {
+        (visibleCallLogsState as? UiState.Success)?.data?.count {
             !it.read && it.parsedCallType == CallDirectionType.MISSED
         } ?: 0
     }
-    val unreadNotificationsCount = remember(notificationsState) {
-        (notificationsState as? UiState.Success)?.data?.count { !it.read } ?: 0
+    val unreadNotificationsCount = remember(visibleNotificationsState) {
+        (visibleNotificationsState as? UiState.Success)?.data?.count { !it.read } ?: 0
     }
     val devicesList = (devicesState as? UiState.Success)?.data.orEmpty()
+    val otherDevices = remember(devicesList, localSettings.deviceId) {
+        devicesList.filter { it.id != localSettings.deviceId }
+    }
+    val remoteTabLabel = remember(otherDevices) {
+        if (otherDevices.size == 1) otherDevices.first().name.take(12) else "Phones"
+    }
 
     val showSetupWizard = !localSettings.setupCompleted && localSettings.deviceId.isNotBlank()
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val useNavRail = maxWidth >= 680.dp
-
-        Scaffold(
-            contentWindowInsets = WindowInsets.safeDrawing,
-            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-            bottomBar = {
-                if (!useNavRail && selectedThreadId == null) {
-                    NavigationBar {
-                        AppDestination.entries.forEach { dest ->
-                            val selected = currentDestination == dest
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = { currentDestination = dest },
-                                icon = {
-                                    DestinationIconWithBadge(
-                                        destination = dest,
-                                        selected = selected,
-                                        unreadMessages = unreadMessagesCount,
-                                        unreadCalls = unreadMissedCallsCount,
-                                        unreadNotifications = unreadNotificationsCount,
-                                    )
-                                },
-                                label = { Text(dest.label) },
-                                modifier = Modifier.testTag("nav_${dest.route}"),
-                            )
-                        }
-                    }
-                }
+    if (showSettingsScreen) {
+        SettingsScreen(
+            localSettings = localSettings,
+            vaultStatus = vaultStatus,
+            isLiveSyncRunning = isLiveSyncRunning,
+            userEmail = userEmail,
+            onBack = { showSettingsScreen = false },
+            onRunSetupGuide = { showEditDeviceDialog = true },
+            onOpenPassphraseDialog = { showPassphraseDialog = true },
+            onToggleLiveSync = { enable -> viewModel.toggleLiveSync(context, enable) },
+            onUpdateAlertPreferences = { alerts, sms, calls, apps ->
+                viewModel.setAlertPreferences(context, alerts, sms, calls, apps)
             },
-        ) { innerPadding ->
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding),
-            ) {
-                if (useNavRail) {
-                    NavigationRail {
-                        AppDestination.entries.forEach { dest ->
-                            val selected = currentDestination == dest
-                            NavigationRailItem(
-                                selected = selected,
-                                onClick = { currentDestination = dest },
-                                icon = {
-                                    DestinationIconWithBadge(
-                                        destination = dest,
-                                        selected = selected,
-                                        unreadMessages = unreadMessagesCount,
-                                        unreadCalls = unreadMissedCallsCount,
-                                        unreadNotifications = unreadNotificationsCount,
-                                    )
-                                },
-                                label = { Text(dest.label) },
-                                modifier = Modifier.testTag("rail_${dest.route}"),
-                            )
+            onUpdateSharingPreferences = { sms, notifs, calls ->
+                viewModel.setSharingPreferences(context, sms, notifs, calls)
+            },
+            onPermissionsChanged = { viewModel.refreshPermissionsAndObservers(context) },
+            onImportLocalSms = { viewModel.importLocalSmsInboxNow(context) },
+            onImportLocalCallLogs = { viewModel.importLocalCallLogsNow(context) },
+            onThemeModeSelected = viewModel::setThemeMode,
+            onSignOut = {
+                showSettingsScreen = false
+                signOutFromBridgeLine(
+                    credentialManager = credentialManager,
+                    scope = scope,
+                    beforeSignOut = { viewModel.prepareForSignOut(context) },
+                )
+            },
+            snackbarHostState = snackbarHostState,
+        )
+    } else {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val useNavRail = maxWidth >= 680.dp
+
+            Scaffold(
+                contentWindowInsets = WindowInsets.safeDrawing,
+                snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+                bottomBar = {
+                    if (!useNavRail && selectedThreadId == null) {
+                        NavigationBar {
+                            AppDestination.entries.forEach { dest ->
+                                val selected = currentDestination == dest
+                                val label = if (dest == AppDestination.REMOTE) remoteTabLabel else dest.label
+                                NavigationBarItem(
+                                    selected = selected,
+                                    onClick = { currentDestination = dest },
+                                    icon = {
+                                        DestinationIconWithBadge(
+                                            destination = dest,
+                                            label = label,
+                                            selected = selected,
+                                            unreadMessages = unreadMessagesCount,
+                                            unreadCalls = unreadMissedCallsCount,
+                                            unreadNotifications = unreadNotificationsCount,
+                                        )
+                                    },
+                                    label = {
+                                        Text(
+                                            text = label,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("nav_${dest.route}"),
+                                )
+                            }
                         }
                     }
-                }
-
-                Column(modifier = Modifier.weight(1f).fillMaxSize()) {
-                    if (localSettings.setupCompleted) {
-                        EncryptionStatusBanner(
-                            vaultStatus = vaultStatus,
-                            onUnlockClick = { showPassphraseDialog = true },
-                        )
-                        if (localSettings.syncMode.canReceiveSyncedData &&
-                            localSettings.alertsEnabled &&
-                            !hasPostNotifPerm
-                        ) {
-                            PermissionAlertBanner(
-                                title = "Push alerts blocked on this phone",
-                                subtitle = "Allow notifications so incoming texts and alerts pop up here.",
-                                buttonLabel = "Allow",
-                                onClick = {
-                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                        postNotifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                    } else {
-                                        BridgeNotificationHelper.ensureChannels(context)
-                                    }
-                                },
-                            )
-                        } else if (localSettings.syncMode.canActAsBridge &&
-                            localSettings.notifSyncEnabled &&
-                            !hasListenerAccess
-                        ) {
-                            PermissionAlertBanner(
-                                title = "Notification Access is off",
-                                subtitle = "Enable Parallel in Notification Access (if greyed out: App Info → ⋮ → Allow restricted settings).",
-                                buttonLabel = "Enable",
-                                onClick = { DeviceTelemetryHelper.openNotificationListenerSettings(context) },
-                            )
+                },
+            ) { innerPadding ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding),
+                ) {
+                    if (useNavRail) {
+                        NavigationRail {
+                            AppDestination.entries.forEach { dest ->
+                                val selected = currentDestination == dest
+                                val label = if (dest == AppDestination.REMOTE) remoteTabLabel else dest.label
+                                NavigationRailItem(
+                                    selected = selected,
+                                    onClick = { currentDestination = dest },
+                                    icon = {
+                                        DestinationIconWithBadge(
+                                            destination = dest,
+                                            label = label,
+                                            selected = selected,
+                                            unreadMessages = unreadMessagesCount,
+                                            unreadCalls = unreadMissedCallsCount,
+                                            unreadNotifications = unreadNotificationsCount,
+                                        )
+                                    },
+                                    label = {
+                                        Text(
+                                            text = label,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("rail_${dest.route}"),
+                                )
+                            }
                         }
                     }
 
-                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                        when (currentDestination) {
-                            AppDestination.MESSAGES -> MessagesTab(
-                                threadsState = threadsState,
-                                selectedThreadId = selectedThreadId,
-                                selectedThreadMessagesState = selectedMessagesState,
-                                devices = devicesList,
-                                localSettings = localSettings,
-                                e2eeKey = e2eeKey,
+                    Column(modifier = Modifier.weight(1f).fillMaxSize()) {
+                        if (localSettings.setupCompleted) {
+                            EncryptionStatusBanner(
                                 vaultStatus = vaultStatus,
-                                draftRecipient = draftChatRecipient,
-                                onConsumeDraftRecipient = viewModel::consumeDraftChatRecipient,
-                                onSelectThread = viewModel::selectThread,
-                                onSendRemoteSms = { phone, name, body, targetId ->
-                                    viewModel.sendRemoteSms(
-                                        phoneNumber = phone,
-                                        contactName = name,
-                                        body = body,
-                                        targetDeviceId = targetId,
-                                        onSent = { threadId -> viewModel.selectThread(threadId) },
-                                    )
-                                },
-                                onDeleteThread = viewModel::deleteThread,
+                                onUnlockClick = { showPassphraseDialog = true },
                             )
+                            if (localSettings.syncMode.canReceiveSyncedData &&
+                                localSettings.alertsEnabled &&
+                                !hasPostNotifPerm
+                            ) {
+                                PermissionAlertBanner(
+                                    title = "Alerts are blocked on this phone",
+                                    subtitle = "Allow notifications so texts and alerts pop up here.",
+                                    buttonLabel = "Allow",
+                                    onClick = {
+                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                            postNotifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                        } else {
+                                            BridgeNotificationHelper.ensureChannels(context)
+                                        }
+                                    },
+                                )
+                            } else if (localSettings.syncMode.canActAsBridge &&
+                                localSettings.notifSyncEnabled &&
+                                !hasListenerAccess
+                            ) {
+                                PermissionAlertBanner(
+                                    title = "Notification Access is off",
+                                    subtitle = "Enable Parallel in Notification Access (if greyed out: App Info → ⋮ → Allow restricted settings).",
+                                    buttonLabel = "Open",
+                                    onClick = { DeviceTelemetryHelper.openNotificationListenerSettings(context) },
+                                )
+                            }
+                        }
 
-                            AppDestination.CALLS -> CallsTab(
-                                callLogsState = callLogsState,
-                                e2eeKey = e2eeKey,
-                                canSyncLocalCalls = localSettings.syncMode.canActAsBridge,
-                                onSyncLocalCalls = { viewModel.importLocalCallLogsNow(context) },
-                                onMarkCallRead = viewModel::markCallLogRead,
-                                onDeleteCall = viewModel::deleteCallLog,
-                                onClearAllCalls = viewModel::clearAllCallLogs,
-                                onTextNumber = { phone, name ->
-                                    viewModel.openChatForContact(phone, name)
-                                    currentDestination = AppDestination.MESSAGES
-                                },
-                            )
+                        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                            when (currentDestination) {
+                                AppDestination.MESSAGES -> MessagesTab(
+                                    threadsState = threadsState,
+                                    selectedThreadId = selectedThreadId,
+                                    selectedThreadMessagesState = selectedMessagesState,
+                                    devices = devicesList,
+                                    localSettings = localSettings,
+                                    e2eeKey = e2eeKey,
+                                    vaultStatus = vaultStatus,
+                                    draftRecipient = draftChatRecipient,
+                                    onConsumeDraftRecipient = viewModel::consumeDraftChatRecipient,
+                                    onSelectThread = viewModel::selectThread,
+                                    onMarkAllThreadsRead = viewModel::markAllThreadsRead,
+                                    onSendRemoteSms = { phone, name, body, targetId ->
+                                        viewModel.sendRemoteSms(
+                                            phoneNumber = phone,
+                                            contactName = name,
+                                            body = body,
+                                            targetDeviceId = targetId,
+                                            onSent = { threadId -> viewModel.selectThread(threadId) },
+                                        )
+                                    },
+                                    onDeleteThread = viewModel::deleteThread,
+                                    onOpenSettings = { showSettingsScreen = true },
+                                )
 
-                            AppDestination.NOTIFICATIONS -> NotificationsTab(
-                                notificationsState = notificationsState,
-                                appSyncRulesState = appSyncRulesState,
-                                e2eeKey = e2eeKey,
-                                onToggleAppSync = viewModel::toggleAppSyncRule,
-                                onMarkNotificationRead = viewModel::markNotificationRead,
-                                onDeleteNotification = viewModel::deleteNotification,
-                                onClearAppNotifications = viewModel::clearNotificationsForApp,
-                            )
+                                AppDestination.CALLS -> CallsTab(
+                                    callLogsState = visibleCallLogsState,
+                                    e2eeKey = e2eeKey,
+                                    canSyncLocalCalls = localSettings.syncMode.canActAsBridge,
+                                    onSyncLocalCalls = { viewModel.importLocalCallLogsNow(context) },
+                                    onMarkCallRead = viewModel::markCallLogRead,
+                                    onMarkAllCallsRead = viewModel::markAllCallLogsRead,
+                                    onDeleteCall = viewModel::requestDeleteCallLogWithUndo,
+                                    onClearAllCalls = viewModel::clearAllCallLogs,
+                                    onTextNumber = { phone, name ->
+                                        viewModel.openChatForContact(phone, name)
+                                        currentDestination = AppDestination.MESSAGES
+                                    },
+                                    onOpenSettings = { showSettingsScreen = true },
+                                )
 
-                            AppDestination.REMOTE -> DevicesTab(
-                                devicesState = devicesState,
-                                remoteCommandsState = remoteCommandsState,
-                                localSettings = localSettings,
-                                vaultStatus = vaultStatus,
-                                isLiveSyncRunning = isLiveSyncRunning,
-                                userEmail = userEmail,
-                                onEditThisDevice = { showEditDeviceDialog = true },
-                                onOpenPassphraseDialog = { showPassphraseDialog = true },
-                                onToggleLiveSync = { enable -> viewModel.toggleLiveSync(context, enable) },
-                                onImportLocalSms = { viewModel.importLocalSmsInboxNow(context) },
-                                onImportLocalCallLogs = { viewModel.importLocalCallLogsNow(context) },
-                                onSendRemoteCommand = viewModel::sendRemoteCommand,
-                                onRemoveDevice = viewModel::removeDevice,
-                                onThemeModeSelected = viewModel::setThemeMode,
-                                onSignOut = {
-                                    signOutFromBridgeLine(
-                                        credentialManager = credentialManager,
-                                        scope = scope,
-                                        beforeSignOut = { viewModel.prepareForSignOut(context) },
-                                    )
-                                },
-                            )
+                                AppDestination.NOTIFICATIONS -> NotificationsTab(
+                                    notificationsState = visibleNotificationsState,
+                                    appSyncRulesState = appSyncRulesState,
+                                    e2eeKey = e2eeKey,
+                                    onSetAppAlertMode = viewModel::setAppAlertMode,
+                                    onMarkNotificationRead = viewModel::markNotificationRead,
+                                    onMarkAllNotificationsRead = viewModel::markAllNotificationsRead,
+                                    onDeleteNotification = viewModel::requestDeleteNotificationWithUndo,
+                                    onClearAppNotifications = viewModel::clearNotificationsForApp,
+                                    onOpenSettings = { showSettingsScreen = true },
+                                )
+
+                                AppDestination.REMOTE -> DevicesTab(
+                                    devicesState = devicesState,
+                                    remoteCommandsState = remoteCommandsState,
+                                    localSettings = localSettings,
+                                    onSendRemoteCommand = viewModel::sendRemoteCommand,
+                                    onRemoveDevice = viewModel::removeDevice,
+                                    onOpenSettings = { showSettingsScreen = true },
+                                )
+                            }
                         }
                     }
                 }
@@ -468,7 +550,7 @@ private fun AuthenticatedBridgeLineApp(
         }
     }
 
-    val accountLabel = userEmail?.takeIf { it.isNotBlank() } ?: "Parallel Encryption Key"
+    val accountLabel = userEmail?.takeIf { it.isNotBlank() } ?: "Parallel Passphrase"
 
     if (showSetupWizard || showEditDeviceDialog) {
         DeviceSetupDialog(
@@ -477,7 +559,7 @@ private fun AuthenticatedBridgeLineApp(
             hasExistingCloudVault = vaultConfig != null,
             canDismiss = showEditDeviceDialog,
             onDismiss = { showEditDeviceDialog = false },
-            onSave = { name, mode, alerts, smsSync, notifSync, callLogSync, pass, startSync, saveToPasswordManager ->
+            onSave = { name, mode, alerts, smsSync, notifSync, callLogSync, pass, startSync, saveToPasswordManager, onCompleted ->
                 viewModel.saveDeviceConfiguration(
                     context = context,
                     deviceName = name,
@@ -488,16 +570,20 @@ private fun AuthenticatedBridgeLineApp(
                     callLogSyncEnabled = callLogSync,
                     e2eePassphrase = pass,
                     startLiveSyncNow = startSync,
-                )
-                showEditDeviceDialog = false
-                if (saveToPasswordManager && pass.length >= 6) {
-                    scope.launch {
-                        if (saveEncryptionKeyToPasswordManager(context, accountLabel, pass) is PasswordSaveOutcome.Saved) {
-                            viewModel.showMessage("Encryption key saved to your password manager")
+                    onCompleted = { succeeded ->
+                        onCompleted(succeeded)
+                        if (succeeded && saveToPasswordManager && pass.length >= 6) {
+                            scope.launch {
+                                if (saveEncryptionKeyToPasswordManager(context, accountLabel, pass) is PasswordSaveOutcome.Saved) {
+                                    viewModel.showMessage("Passphrase saved to your password manager")
+                                }
+                            }
                         }
-                    }
-                }
+                    },
+                )
             },
+            onSyncRecentTexts = { viewModel.importLocalSmsInboxNow(context) },
+            onSyncRecentCalls = { viewModel.importLocalCallLogsNow(context) },
         )
     }
 
@@ -555,6 +641,7 @@ private fun PermissionAlertBanner(
 @Composable
 private fun DestinationIconWithBadge(
     destination: AppDestination,
+    label: String,
     selected: Boolean,
     unreadMessages: Long,
     unreadCalls: Int,
@@ -564,7 +651,7 @@ private fun DestinationIconWithBadge(
         AppDestination.MESSAGES -> if (selected) Icons.AutoMirrored.Filled.Chat else Icons.AutoMirrored.Outlined.Chat
         AppDestination.CALLS -> if (selected) Icons.Filled.Call else Icons.Outlined.Call
         AppDestination.NOTIFICATIONS -> if (selected) Icons.Filled.Notifications else Icons.Outlined.Notifications
-        AppDestination.REMOTE -> if (selected) Icons.Filled.SettingsRemote else Icons.Outlined.SettingsRemote
+        AppDestination.REMOTE -> if (selected) Icons.Filled.PhoneAndroid else Icons.Outlined.PhoneAndroid
     }
     val badgeCount = when (destination) {
         AppDestination.MESSAGES -> unreadMessages.toInt()
@@ -581,10 +668,10 @@ private fun DestinationIconWithBadge(
                 }
             }
         ) {
-            Icon(imageVector = icon, contentDescription = destination.label)
+            Icon(imageVector = icon, contentDescription = label)
         }
     } else {
-        Icon(imageVector = icon, contentDescription = destination.label)
+        Icon(imageVector = icon, contentDescription = label)
     }
 }
 
@@ -600,14 +687,14 @@ private fun PassphraseUnlockDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("AES-256 Encryption Key") },
+        title = { Text("Shared Passphrase") },
         text = {
             Column {
                 Text(
                     text = if (hasExistingCloudVault) {
-                        "Fill from your password manager or enter the shared key from your other phone."
+                        "Fill from your password manager or enter the passphrase from your other phone."
                     } else {
-                        "Generate or enter a passphrase (min 6 characters) to encrypt the text of synced messages and notifications."
+                        "Create a passphrase (min 6 characters) to encrypt the text of synced messages and notifications."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

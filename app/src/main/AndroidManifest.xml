@@ -6,7 +6,8 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
     <!-- Direct SMS, call history, and boot resume permissions (personal sideload mode) -->
     <uses-permission android:name="android.permission.RECEIVE_SMS" />
@@ -46,9 +47,9 @@
         <service
             android:name=".sync.BridgeLineSyncService"
             android:exported="false"
-            android:foregroundServiceType="dataSync" />
+            android:foregroundServiceType="remoteMessaging" />
 
-        <!-- Notification Listener Service for per-app encrypted notification sync -->
+        <!-- Notification Listener Service for per-app notification sync -->
         <service
             android:name=".sync.BridgeNotificationListenerService"
             android:exported="true"
@@ -59,7 +60,7 @@
             </intent-filter>
         </service>
 
-        <!-- Automatic incoming SMS receiver for encrypted two-device relay -->
+        <!-- Automatic incoming SMS receiver for two-device relay -->
         <receiver
             android:name=".sync.SmsRelayReceiver"
             android:exported="true"
@@ -69,12 +70,13 @@
             </intent-filter>
         </receiver>
 
-        <!-- Resume background live sync service after device reboot -->
+        <!-- Resume background live sync service after device reboot or app update -->
         <receiver
             android:name=".sync.BootSyncReceiver"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
     </application>

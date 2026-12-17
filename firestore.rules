@@ -66,6 +66,7 @@ service cloud.firestore {
              data.lastSenderDeviceName is string && data.lastSenderDeviceName.size() >= 1 && data.lastSenderDeviceName.size() <= 60 &&
              data.unreadCount is int && data.unreadCount >= 0 && data.unreadCount <= 10000 &&
              data.pendingReplyCount is int && data.pendingReplyCount >= 0 && data.pendingReplyCount <= 10000 &&
+             (!('lastMessageAtMillis' in data) || (data.lastMessageAtMillis is int && data.lastMessageAtMillis >= 0)) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -78,6 +79,7 @@ service cloud.firestore {
              data.targetDeviceId is string && data.targetDeviceId.size() <= 128 &&
              data.dispatchStatus in ['SYNCED', 'PENDING_DISPATCH', 'DISPATCHED', 'FAILED'] &&
              data.statusNote is string && data.statusNote.size() <= 240 &&
+             (!('sentAtMillis' in data) || (data.sentAtMillis is int && data.sentAtMillis >= 0)) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -98,6 +100,7 @@ service cloud.firestore {
       return data.packageName is string && data.packageName.size() >= 1 && data.packageName.size() <= 160 &&
              data.appName is string && data.appName.size() >= 1 && data.appName.size() <= 80 &&
              data.syncEnabled is bool &&
+             (!('alertMode' in data) || data.alertMode in ['ON', 'SILENT', 'OFF']) &&
              data.notificationCount is int && data.notificationCount >= 0 && data.notificationCount <= 1000000 &&
              isValidTimestamp(data.lastNotifiedAt) &&
              isValidTimestamp(data.createdAt) &&
@@ -201,7 +204,7 @@ service cloud.firestore {
                        incoming().keys().hasOnly([
                          'phoneNumber', 'encryptedContactName', 'encryptedLastPreview',
                          'lastMessageDirection', 'lastSenderDeviceId', 'lastSenderDeviceName',
-                         'unreadCount', 'pendingReplyCount', 'createdAt', 'updatedAt'
+                         'unreadCount', 'pendingReplyCount', 'lastMessageAtMillis', 'createdAt', 'updatedAt'
                        ]) &&
                        isValidMessageThread(incoming());
 
@@ -214,7 +217,7 @@ service cloud.firestore {
                          incoming().diff(existing()).affectedKeys().hasOnly([
                            'phoneNumber', 'encryptedContactName', 'encryptedLastPreview',
                            'lastMessageDirection', 'lastSenderDeviceId', 'lastSenderDeviceName',
-                           'unreadCount', 'pendingReplyCount', 'updatedAt'
+                           'unreadCount', 'pendingReplyCount', 'lastMessageAtMillis', 'updatedAt'
                          ]) ||
                          // Action: Mark thread read
                          incoming().diff(existing()).affectedKeys().hasOnly([
@@ -241,7 +244,7 @@ service cloud.firestore {
                          ]) &&
                          incoming().keys().hasOnly([
                            'encryptedBody', 'direction', 'sourceDeviceId', 'sourceDeviceName',
-                           'targetDeviceId', 'dispatchStatus', 'statusNote', 'createdAt', 'updatedAt'
+                           'targetDeviceId', 'dispatchStatus', 'statusNote', 'sentAtMillis', 'createdAt', 'updatedAt'
                          ]) &&
                          isValidSyncedMessage(incoming()) &&
                          existsAfter(/databases/$(database)/documents/users/$(userId)/threads/$(threadId));
@@ -307,7 +310,7 @@ service cloud.firestore {
                          'lastNotifiedAt', 'createdAt', 'updatedAt'
                        ]) &&
                        incoming().keys().hasOnly([
-                         'packageName', 'appName', 'syncEnabled', 'notificationCount',
+                         'packageName', 'appName', 'syncEnabled', 'alertMode', 'notificationCount',
                          'lastNotifiedAt', 'createdAt', 'updatedAt'
                        ]) &&
                        isValidAppSyncRule(incoming());
@@ -318,7 +321,11 @@ service cloud.firestore {
                        incoming().createdAt == existing().createdAt &&
                        incoming().packageName == existing().packageName &&
                        (
-                         // Action: Toggle per-app notification sync ON/OFF
+                         // Action: Update per-app notification mode (ON / SILENT / OFF)
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'syncEnabled', 'alertMode', 'updatedAt'
+                         ]) ||
+                         // Action: Legacy toggle syncEnabled only
                          incoming().diff(existing()).affectedKeys().hasOnly([
                            'syncEnabled', 'updatedAt'
                          ]) ||

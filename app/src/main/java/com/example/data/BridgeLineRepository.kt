@@ -2,6 +2,7 @@ package com.example.data
 
 import android.content.Context
 import com.example.R
+import com.example.data.model.AppAlertMode
 import com.example.data.model.AppSyncRule
 import com.example.data.model.CallDirectionType
 import com.example.data.model.DeviceProfile
@@ -177,7 +178,7 @@ class BridgeLineRepository(
                     snapshot.toObjects(
                         MessageThread::class.java,
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    ).sortedByDescending { it.updatedAt ?: it.createdAt ?: Timestamp(0, 0) }
+                    ).sortedByDescending { it.effectiveLastMessageAtMillis }
                 }
                 .catch { error ->
                     logStreamErrorIfSignedIn(uid, error, OperationType.LIST, path)
@@ -198,7 +199,7 @@ class BridgeLineRepository(
                     snapshot.toObjects(
                         SyncedMessage::class.java,
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    ).sortedBy { it.createdAt ?: Timestamp(0, 0) }
+                    ).sortedBy { it.effectiveSentAtMillis }
                 }
                 .catch { error ->
                     logStreamErrorIfSignedIn(uid, error, OperationType.LIST, path)
@@ -421,6 +422,12 @@ class BridgeLineRepository(
 
     // --- Encrypted SMS Chat Mutations ---
 
+    data class SmsSyncResult(
+        val threadId: String,
+        val messageId: String,
+        val skipped: Boolean = false,
+    )
+
     suspend fun syncIncomingSms(
         userId: String,
         phoneNumber: String,
@@ -430,7 +437,9 @@ class BridgeLineRepository(
         sourceDeviceId: String,
         sourceDeviceName: String,
         incrementUnread: Boolean = true,
-    ): Result<String> {
+        sentAtMillis: Long = System.currentTimeMillis(),
+        deterministicMessageId: String? = null,
+    ): Result<SmsSyncResult> {
         val cleanPhone = phoneNumber.trim().take(32)
         val threadId = buildThreadId(cleanPhone)
         val path = "users/$userId/threads/$threadId"
@@ -444,29 +453,54 @@ class BridgeLineRepository(
             require(isValidFirestoreId(threadId)) { "Invalid thread ID." }
 
             val cleanDeviceName = sourceDeviceName.trim().take(60).ifEmpty { "Linked Device" }
+            val effectiveSentAt = if (sentAtMillis > 0L) sentAtMillis else System.currentTimeMillis()
             val threadRef = userDoc(uid).collection("threads").document(threadId)
-            val messageRef = threadRef.collection("messages").document()
-            val existingThread = threadRef.get().await()
+            val messageRef = if (!deterministicMessageId.isNullOrBlank() && isValidFirestoreId(deterministicMessageId)) {
+                threadRef.collection("messages").document(deterministicMessageId)
+            } else {
+                threadRef.collection("messages").document()
+            }
 
+            if (!deterministicMessageId.isNullOrBlank() && messageRef.get().await().exists()) {
+                return Result.success(SmsSyncResult(threadId = threadId, messageId = messageRef.id, skipped = true))
+            }
+
+            val existingThread = threadRef.get().await()
             val batch = db.batch()
             if (existingThread.exists()) {
                 val currentUnread = existingThread.getLong("unreadCount") ?: 0L
                 val nextUnread = if (incrementUnread) (currentUnread + 1L).coerceAtMost(10000L) else currentUnread
                 val currentPending = existingThread.getLong("pendingReplyCount") ?: 0L
-                batch.update(
-                    threadRef,
-                    mapOf(
-                        "phoneNumber" to cleanPhone,
-                        "encryptedContactName" to encryptedContactName,
-                        "encryptedLastPreview" to encryptedPreview,
-                        "lastMessageDirection" to MessageDirection.INCOMING_SMS.name,
-                        "lastSenderDeviceId" to sourceDeviceId,
-                        "lastSenderDeviceName" to cleanDeviceName,
-                        "unreadCount" to nextUnread,
-                        "pendingReplyCount" to currentPending,
-                        "updatedAt" to FieldValue.serverTimestamp(),
+                val existingLastAt = existingThread.getLong("lastMessageAtMillis")
+                    ?: existingThread.getTimestamp("updatedAt")?.toDate()?.time
+                    ?: 0L
+                val isNewerOrSame = effectiveSentAt >= existingLastAt
+
+                if (isNewerOrSame) {
+                    batch.update(
+                        threadRef,
+                        mapOf(
+                            "phoneNumber" to cleanPhone,
+                            "encryptedContactName" to encryptedContactName,
+                            "encryptedLastPreview" to encryptedPreview,
+                            "lastMessageDirection" to MessageDirection.INCOMING_SMS.name,
+                            "lastSenderDeviceId" to sourceDeviceId,
+                            "lastSenderDeviceName" to cleanDeviceName,
+                            "unreadCount" to nextUnread,
+                            "pendingReplyCount" to currentPending,
+                            "lastMessageAtMillis" to effectiveSentAt,
+                            "updatedAt" to FieldValue.serverTimestamp(),
+                        )
                     )
-                )
+                } else if (incrementUnread) {
+                    batch.update(
+                        threadRef,
+                        mapOf(
+                            "unreadCount" to nextUnread,
+                            "updatedAt" to FieldValue.serverTimestamp(),
+                        )
+                    )
+                }
             } else {
                 batch.set(
                     threadRef,
@@ -479,6 +513,7 @@ class BridgeLineRepository(
                         "lastSenderDeviceName" to cleanDeviceName,
                         "unreadCount" to if (incrementUnread) 1L else 0L,
                         "pendingReplyCount" to 0L,
+                        "lastMessageAtMillis" to effectiveSentAt,
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp(),
                     )
@@ -495,12 +530,13 @@ class BridgeLineRepository(
                     "targetDeviceId" to "",
                     "dispatchStatus" to DispatchStatus.SYNCED.name,
                     "statusNote" to "",
+                    "sentAtMillis" to effectiveSentAt,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp(),
                 )
             )
             batch.commit().await()
-            Result.success(threadId)
+            Result.success(SmsSyncResult(threadId = threadId, messageId = messageRef.id, skipped = false))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -519,7 +555,9 @@ class BridgeLineRepository(
         sourceDeviceName: String,
         targetDeviceId: String = "",
         initialStatus: DispatchStatus = DispatchStatus.PENDING_DISPATCH,
-    ): Result<Pair<String, String>> {
+        sentAtMillis: Long = System.currentTimeMillis(),
+        deterministicMessageId: String? = null,
+    ): Result<SmsSyncResult> {
         val cleanPhone = phoneNumber.trim().take(32)
         val threadId = buildThreadId(cleanPhone)
         val path = "users/$userId/threads/$threadId/messages"
@@ -534,29 +572,54 @@ class BridgeLineRepository(
 
             val cleanDeviceName = sourceDeviceName.trim().take(60).ifEmpty { "This Device" }
             val cleanTarget = targetDeviceId.trim().take(128)
+            val effectiveSentAt = if (sentAtMillis > 0L) sentAtMillis else System.currentTimeMillis()
             val threadRef = userDoc(uid).collection("threads").document(threadId)
-            val messageRef = threadRef.collection("messages").document()
-            val existingThread = threadRef.get().await()
+            val messageRef = if (!deterministicMessageId.isNullOrBlank() && isValidFirestoreId(deterministicMessageId)) {
+                threadRef.collection("messages").document(deterministicMessageId)
+            } else {
+                threadRef.collection("messages").document()
+            }
 
+            if (!deterministicMessageId.isNullOrBlank() && messageRef.get().await().exists()) {
+                return Result.success(SmsSyncResult(threadId = threadId, messageId = messageRef.id, skipped = true))
+            }
+
+            val existingThread = threadRef.get().await()
             val addPending = if (initialStatus == DispatchStatus.PENDING_DISPATCH) 1L else 0L
             val batch = db.batch()
             if (existingThread.exists()) {
                 val currentPending = existingThread.getLong("pendingReplyCount") ?: 0L
                 val nextPending = (currentPending + addPending).coerceAtMost(10000L)
-                batch.update(
-                    threadRef,
-                    mapOf(
-                        "phoneNumber" to cleanPhone,
-                        "encryptedContactName" to encryptedContactName,
-                        "encryptedLastPreview" to encryptedPreview,
-                        "lastMessageDirection" to MessageDirection.OUTGOING_REPLY.name,
-                        "lastSenderDeviceId" to sourceDeviceId,
-                        "lastSenderDeviceName" to cleanDeviceName,
-                        "unreadCount" to 0L,
-                        "pendingReplyCount" to nextPending,
-                        "updatedAt" to FieldValue.serverTimestamp(),
+                val existingLastAt = existingThread.getLong("lastMessageAtMillis")
+                    ?: existingThread.getTimestamp("updatedAt")?.toDate()?.time
+                    ?: 0L
+                val isNewerOrSame = effectiveSentAt >= existingLastAt
+
+                if (isNewerOrSame) {
+                    batch.update(
+                        threadRef,
+                        mapOf(
+                            "phoneNumber" to cleanPhone,
+                            "encryptedContactName" to encryptedContactName,
+                            "encryptedLastPreview" to encryptedPreview,
+                            "lastMessageDirection" to MessageDirection.OUTGOING_REPLY.name,
+                            "lastSenderDeviceId" to sourceDeviceId,
+                            "lastSenderDeviceName" to cleanDeviceName,
+                            "unreadCount" to 0L,
+                            "pendingReplyCount" to nextPending,
+                            "lastMessageAtMillis" to effectiveSentAt,
+                            "updatedAt" to FieldValue.serverTimestamp(),
+                        )
                     )
-                )
+                } else if (addPending > 0L) {
+                    batch.update(
+                        threadRef,
+                        mapOf(
+                            "pendingReplyCount" to nextPending,
+                            "updatedAt" to FieldValue.serverTimestamp(),
+                        )
+                    )
+                }
             } else {
                 batch.set(
                     threadRef,
@@ -569,6 +632,7 @@ class BridgeLineRepository(
                         "lastSenderDeviceName" to cleanDeviceName,
                         "unreadCount" to 0L,
                         "pendingReplyCount" to addPending,
+                        "lastMessageAtMillis" to effectiveSentAt,
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp(),
                     )
@@ -585,12 +649,13 @@ class BridgeLineRepository(
                     "targetDeviceId" to cleanTarget,
                     "dispatchStatus" to initialStatus.name,
                     "statusNote" to "",
+                    "sentAtMillis" to effectiveSentAt,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp(),
                 )
             )
             batch.commit().await()
-            Result.success(threadId to messageRef.id)
+            Result.success(SmsSyncResult(threadId = threadId, messageId = messageRef.id, skipped = false))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -693,6 +758,37 @@ class BridgeLineRepository(
         }
     }
 
+    suspend fun markAllThreadsRead(userId: String): Result<Int> {
+        val path = "users/$userId/threads"
+        return try {
+            val uid = requireUserId(userId)
+            val snap = userDoc(uid).collection("threads")
+                .whereGreaterThan("unreadCount", 0L)
+                .get()
+                .await()
+            if (snap.isEmpty) return Result.success(0)
+            snap.documents.chunked(250).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { doc ->
+                    batch.update(
+                        doc.reference,
+                        mapOf(
+                            "unreadCount" to 0L,
+                            "updatedAt" to FieldValue.serverTimestamp(),
+                        )
+                    )
+                }
+                batch.commit().await()
+            }
+            Result.success(snap.size())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun deleteThread(userId: String, threadId: String): Result<Unit> {
         val path = "users/$userId/threads/$threadId"
         return try {
@@ -722,13 +818,18 @@ class BridgeLineRepository(
             val ruleRef = userDoc(uid).collection("appSyncRules").document(ruleId)
             val snap = ruleRef.get().await()
             if (snap.exists()) {
-                snap.getBoolean("syncEnabled") ?: true
+                val mode = AppAlertMode.fromRaw(
+                    raw = snap.getString("alertMode"),
+                    fallbackSyncEnabled = snap.getBoolean("syncEnabled") ?: true,
+                )
+                mode != AppAlertMode.OFF
             } else {
                 ruleRef.set(
                     mapOf(
                         "packageName" to packageName.trim().take(160),
                         "appName" to appName.trim().take(80).ifEmpty { packageName.take(80) },
                         "syncEnabled" to true,
+                        "alertMode" to AppAlertMode.ON.name,
                         "notificationCount" to 0L,
                         "lastNotifiedAt" to FieldValue.serverTimestamp(),
                         "createdAt" to FieldValue.serverTimestamp(),
@@ -768,8 +869,14 @@ class BridgeLineRepository(
             val ruleId = buildAppRuleId(cleanPkg)
             val ruleRef = userDoc(uid).collection("appSyncRules").document(ruleId)
             val ruleSnap = ruleRef.get().await()
-            if (ruleSnap.exists() && ruleSnap.getBoolean("syncEnabled") == false) {
-                return Result.success("muted")
+            if (ruleSnap.exists()) {
+                val mode = AppAlertMode.fromRaw(
+                    raw = ruleSnap.getString("alertMode"),
+                    fallbackSyncEnabled = ruleSnap.getBoolean("syncEnabled") ?: true,
+                )
+                if (mode == AppAlertMode.OFF) {
+                    return Result.success("muted")
+                }
             }
 
             val notifRef = userDoc(uid).collection("notifications").document()
@@ -806,6 +913,7 @@ class BridgeLineRepository(
                         "packageName" to cleanPkg,
                         "appName" to cleanApp,
                         "syncEnabled" to true,
+                        "alertMode" to AppAlertMode.ON.name,
                         "notificationCount" to 1L,
                         "lastNotifiedAt" to FieldValue.serverTimestamp(),
                         "createdAt" to FieldValue.serverTimestamp(),
@@ -823,11 +931,11 @@ class BridgeLineRepository(
         }
     }
 
-    suspend fun setAppSyncEnabled(
+    suspend fun setAppAlertMode(
         userId: String,
         packageName: String,
         appName: String,
-        enabled: Boolean,
+        mode: AppAlertMode,
     ): Result<Unit> {
         val ruleId = buildAppRuleId(packageName)
         val path = "users/$userId/appSyncRules/$ruleId"
@@ -835,11 +943,13 @@ class BridgeLineRepository(
             val uid = requireUserId(userId)
             val cleanPkg = packageName.trim().take(160)
             val cleanApp = appName.trim().take(80).ifEmpty { cleanPkg.take(80) }
+            val syncEnabled = mode != AppAlertMode.OFF
             val ruleRef = userDoc(uid).collection("appSyncRules").document(ruleId)
             if (ruleRef.get().await().exists()) {
                 ruleRef.update(
                     mapOf(
-                        "syncEnabled" to enabled,
+                        "syncEnabled" to syncEnabled,
+                        "alertMode" to mode.name,
                         "updatedAt" to FieldValue.serverTimestamp(),
                     )
                 ).await()
@@ -848,7 +958,8 @@ class BridgeLineRepository(
                     mapOf(
                         "packageName" to cleanPkg,
                         "appName" to cleanApp,
-                        "syncEnabled" to enabled,
+                        "syncEnabled" to syncEnabled,
+                        "alertMode" to mode.name,
                         "notificationCount" to 0L,
                         "lastNotifiedAt" to FieldValue.serverTimestamp(),
                         "createdAt" to FieldValue.serverTimestamp(),
@@ -878,6 +989,37 @@ class BridgeLineRepository(
                     )
                 ).await()
             Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun markAllNotificationsRead(userId: String): Result<Int> {
+        val path = "users/$userId/notifications"
+        return try {
+            val uid = requireUserId(userId)
+            val snap = userDoc(uid).collection("notifications")
+                .whereEqualTo("read", false)
+                .get()
+                .await()
+            if (snap.isEmpty) return Result.success(0)
+            snap.documents.chunked(250).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { doc ->
+                    batch.update(
+                        doc.reference,
+                        mapOf(
+                            "read" to true,
+                            "updatedAt" to FieldValue.serverTimestamp(),
+                        )
+                    )
+                }
+                batch.commit().await()
+            }
+            Result.success(snap.size())
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -1082,6 +1224,37 @@ class BridgeLineRepository(
         }
     }
 
+    suspend fun markAllCallLogsRead(userId: String): Result<Int> {
+        val path = "users/$userId/callLogs"
+        return try {
+            val uid = requireUserId(userId)
+            val snap = userDoc(uid).collection("callLogs")
+                .whereEqualTo("read", false)
+                .get()
+                .await()
+            if (snap.isEmpty) return Result.success(0)
+            snap.documents.chunked(250).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { doc ->
+                    batch.update(
+                        doc.reference,
+                        mapOf(
+                            "read" to true,
+                            "updatedAt" to FieldValue.serverTimestamp(),
+                        )
+                    )
+                }
+                batch.commit().await()
+            }
+            Result.success(snap.size())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun deleteCallLog(userId: String, callId: String): Result<Unit> {
         val path = "users/$userId/callLogs/$callId"
         return try {
@@ -1134,6 +1307,21 @@ class BridgeLineRepository(
                 .take(40)
                 .ifEmpty { "unknown" }
             return "num_$safe"
+        }
+
+        fun buildSmsMessageId(
+            phoneNumber: String,
+            direction: MessageDirection,
+            sentAtMillis: Long,
+            body: String,
+        ): String {
+            val normPhone = buildThreadId(phoneNumber)
+            // 2-second bucket ensures SMS_RECEIVED timestamp & Telephony inbox date match
+            val bucketSec = (sentAtMillis.coerceAtLeast(0L)) / 2000L
+            val raw = "$normPhone|${direction.name}|$bucketSec|${body.trim()}"
+            val digest = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray())
+            val hex = digest.joinToString("") { "%02x".format(it) }.take(24)
+            return "sms_$hex"
         }
 
         fun buildAppRuleId(packageName: String): String {

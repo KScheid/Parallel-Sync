@@ -37,19 +37,19 @@ object BridgeNotificationHelper {
 
         val syncChannel = NotificationChannel(
             CHANNEL_SYNC_STATUS,
-            "Parallel Live Sync",
+            "Parallel Background Sync",
             NotificationManager.IMPORTANCE_LOW
         ).apply {
-            description = "Persistent status while encrypted SMS, call log & notification sync is active."
+            description = "Keeps texts, call history, and alerts connected between your phones."
             setShowBadge(false)
         }
 
         val msgChannel = NotificationChannel(
             CHANNEL_MESSAGES,
-            "Encrypted SMS Messages",
+            "Text Messages",
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
-            description = "Instant alerts when your paired phone receives a text message."
+            description = "Alerts when your other phone gets a text message."
             enableVibration(true)
             vibrationPattern = longArrayOf(0L, 180L, 120L, 180L)
             lockscreenVisibility = Notification.VISIBILITY_PRIVATE
@@ -57,10 +57,10 @@ object BridgeNotificationHelper {
 
         val appNotifChannel = NotificationChannel(
             CHANNEL_APP_NOTIFS,
-            "Synced App Notifications",
+            "App Notifications",
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
-            description = "Notifications mirrored from apps on your paired phone."
+            description = "Notifications mirrored from apps on your other phone."
             enableVibration(true)
             vibrationPattern = longArrayOf(0L, 160L)
             lockscreenVisibility = Notification.VISIBILITY_PRIVATE
@@ -68,10 +68,10 @@ object BridgeNotificationHelper {
 
         val callLogChannel = NotificationChannel(
             CHANNEL_CALL_LOGS,
-            "Synced Call History",
+            "Missed Calls",
             NotificationManager.IMPORTANCE_DEFAULT
         ).apply {
-            description = "Updates when new missed or incoming calls appear on your paired phone."
+            description = "Alerts when you miss a call on your other phone."
             enableVibration(true)
             lockscreenVisibility = Notification.VISIBILITY_PRIVATE
         }
@@ -91,7 +91,7 @@ object BridgeNotificationHelper {
         ensureChannels(context)
         val openIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            putExtra(EXTRA_OPEN_TAB, TAB_REMOTE)
+            putExtra(EXTRA_OPEN_TAB, TAB_MESSAGES)
         }
         val pendingIntent = PendingIntent.getActivity(
             context,
@@ -100,10 +100,10 @@ object BridgeNotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val lockLabel = if (e2eeUnlocked) "AES-256 Encrypted" else "Passphrase Locked"
+        val lockLabel = if (e2eeUnlocked) "Connected" else "Passphrase needed"
         return NotificationCompat.Builder(context, CHANNEL_SYNC_STATUS)
             .setSmallIcon(R.drawable.ic_stat_parallel)
-            .setContentTitle("Parallel Active — $deviceName")
+            .setContentTitle("Parallel — $deviceName")
             .setContentText("$syncModeLabel • $lockLabel")
             .setOngoing(true)
             .setSilent(true)

@@ -14,19 +14,19 @@ sealed interface UiState<out T> {
 
 enum class SyncMode(val title: String, val shortLabel: String, val description: String) {
     SEND_ONLY(
-        title = "Send Only (Relay Host)",
+        title = "Send from this phone",
         shortLabel = "Send Only",
-        description = "Auto-forwards incoming SMS & app notifications encrypted to the cloud, sends remote SMS replies via SIM, and executes remote commands."
+        description = "Shares texts, calls, and notifications from this phone's SIM."
     ),
     RECEIVE_ONLY(
-        title = "Receive Only (Controller)",
+        title = "Receive on this phone",
         shortLabel = "Receive Only",
-        description = "Reads encrypted SMS chats & app notifications from anywhere, sends replies through a linked device, and controls it remotely."
+        description = "Reads texts, calls, and notifications from your other phone."
     ),
     TWO_WAY(
         title = "Two-Way Sync",
         shortLabel = "Two-Way",
-        description = "Both sends and receives encrypted SMS, notifications, replies, and remote controls symmetrically."
+        description = "Both phones share texts, calls, and notifications with each other."
     );
 
     val canActAsBridge: Boolean
@@ -76,17 +76,29 @@ enum class RingerModeState(val label: String) {
 }
 
 enum class RemoteCommandType(val label: String, val description: String) {
-    SYNC_SMS_INBOX("Import Recent SMS", "Pull recent texts from the linked device's SMS inbox"),
-    SYNC_CALL_LOG("Sync Call History", "Pull recent incoming, outgoing & missed calls"),
-    PING_RING("Ring Device", "Play an audible chime on the linked device to locate it"),
-    SET_RINGER_NORMAL("Ringer: Normal", "Switch the linked device's ringer to Normal"),
-    SET_RINGER_VIBRATE("Ringer: Vibrate", "Switch the linked device's ringer to Vibrate"),
-    SET_RINGER_SILENT("Ringer: Silent", "Mute the linked device's ringer"),
-    REFRESH_STATUS("Refresh Telemetry", "Update battery, network & ringer status now");
+    SYNC_SMS_INBOX("Pull Recent Texts", "Sync recent texts from the other phone"),
+    SYNC_CALL_LOG("Pull Call History", "Sync recent incoming, outgoing, and missed calls"),
+    PING_RING("Ring Phone", "Play a chime on the other phone to help find it"),
+    SET_RINGER_NORMAL("Sound", "Switch the other phone's ringer to Sound"),
+    SET_RINGER_VIBRATE("Vibrate", "Switch the other phone's ringer to Vibrate"),
+    SET_RINGER_SILENT("Silent", "Mute the other phone's ringer"),
+    REFRESH_STATUS("Refresh Status", "Update battery, network, and ringer status now");
 
     companion object {
         fun fromRaw(raw: String?): RemoteCommandType =
             entries.firstOrNull { it.name == raw } ?: REFRESH_STATUS
+    }
+}
+
+enum class AppAlertMode(val label: String, val description: String) {
+    ON("On", "Save history & alert"),
+    SILENT("Silent", "Save history, no alert"),
+    OFF("Off", "Don't sync this app");
+
+    companion object {
+        fun fromRaw(raw: String?, fallbackSyncEnabled: Boolean = true): AppAlertMode =
+            entries.firstOrNull { it.name == raw }
+                ?: if (fallbackSyncEnabled) ON else OFF
     }
 }
 
@@ -174,11 +186,16 @@ data class MessageThread(
     val lastSenderDeviceName: String = "",
     val unreadCount: Long = 0L,
     val pendingReplyCount: Long = 0L,
+    val lastMessageAtMillis: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
 ) {
     val parsedLastDirection: MessageDirection
         get() = MessageDirection.fromRaw(lastMessageDirection)
+
+    val effectiveLastMessageAtMillis: Long
+        get() = if (lastMessageAtMillis > 0L) lastMessageAtMillis
+        else (updatedAt ?: createdAt)?.toDate()?.time ?: 0L
 }
 
 @Keep
@@ -192,6 +209,7 @@ data class SyncedMessage(
     val targetDeviceId: String = "",
     val dispatchStatus: String = DispatchStatus.SYNCED.name,
     val statusNote: String = "",
+    val sentAtMillis: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
 ) {
@@ -200,6 +218,10 @@ data class SyncedMessage(
 
     val parsedDispatchStatus: DispatchStatus
         get() = DispatchStatus.fromRaw(dispatchStatus)
+
+    val effectiveSentAtMillis: Long
+        get() = if (sentAtMillis > 0L) sentAtMillis
+        else createdAt?.toDate()?.time ?: 0L
 }
 
 @Keep
@@ -224,11 +246,15 @@ data class AppSyncRule(
     val packageName: String = "",
     val appName: String = "",
     val syncEnabled: Boolean = true,
+    val alertMode: String = "",
     val notificationCount: Long = 0L,
     @ServerTimestamp val lastNotifiedAt: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
-)
+) {
+    val parsedAlertMode: AppAlertMode
+        get() = AppAlertMode.fromRaw(alertMode, fallbackSyncEnabled = syncEnabled)
+}
 
 @Keep
 @IgnoreExtraProperties

@@ -45,18 +45,20 @@ function validDeviceDoc(ts = validPastTime()) {
   };
 }
 
-function validThreadDoc(ts = validPastTime()) {
+function validThreadDoc(ts = validPastTime(), overrides = {}) {
   return {
     phoneNumber: "+15551234567",
     encryptedContactName: "v1:bmFtZQ==:Y2lwaGVy",
     encryptedLastPreview: "v1:cHJldg==:Y2lwaGVy",
     lastMessageDirection: "INCOMING_SMS",
     lastSenderDeviceId: "dev_phone_b_01",
-    lastSenderDeviceName: "Pixel 9 (Phone B)",
+    lastSenderDeviceName: "Pixel 5",
+    lastMessageAtMillis: Date.now() - 2000,
     unreadCount: 1,
     pendingReplyCount: 0,
     createdAt: ts,
     updatedAt: ts,
+    ...overrides,
   };
 }
 
@@ -65,10 +67,11 @@ function validMessageDoc(ts = validPastTime(), overrides = {}) {
     encryptedBody: "v1:Ym9keQ==:Y2lwaGVy",
     direction: "OUTGOING_REPLY",
     sourceDeviceId: "dev_phone_a_01",
-    sourceDeviceName: "Galaxy S25 (Phone A)",
+    sourceDeviceName: "Galaxy S24+",
     targetDeviceId: "dev_phone_b_01",
     dispatchStatus: "PENDING_DISPATCH",
     statusNote: "",
+    sentAtMillis: Date.now() - 2000,
     createdAt: ts,
     updatedAt: ts,
     ...overrides,
@@ -89,15 +92,17 @@ function validNotificationDoc(ts = validPastTime()) {
   };
 }
 
-function validAppSyncRuleDoc(ts = validPastTime()) {
+function validAppSyncRuleDoc(ts = validPastTime(), overrides = {}) {
   return {
     packageName: "com.whatsapp",
     appName: "WhatsApp",
     syncEnabled: true,
+    alertMode: "ON",
     notificationCount: 1,
     lastNotifiedAt: ts,
     createdAt: ts,
     updatedAt: ts,
+    ...overrides,
   };
 }
 
@@ -429,10 +434,24 @@ describe("BridgeLine Firestore Security Rules", () => {
         })
       );
 
-      // Toggle per-app sync OFF (matches setAppSyncEnabled)
+      // Switch per-app alertMode to SILENT, OFF, and back to ON (matches setAppAlertMode)
       await assertSucceeds(
         ruleRef.update({
+          alertMode: "SILENT",
+          syncEnabled: true,
+          updatedAt: validPastTime(),
+        })
+      );
+      await assertSucceeds(
+        ruleRef.update({
+          alertMode: "OFF",
           syncEnabled: false,
+          updatedAt: validPastTime(),
+        })
+      );
+      await assertFails(
+        ruleRef.update({
+          alertMode: "LOUD_ONLY",
           updatedAt: validPastTime(),
         })
       );

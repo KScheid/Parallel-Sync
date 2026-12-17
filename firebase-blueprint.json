@@ -62,6 +62,7 @@
         "lastSenderDeviceName": { "type": "string" },
         "unreadCount": { "type": "integer" },
         "pendingReplyCount": { "type": "integer" },
+        "lastMessageAtMillis": { "type": "integer" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -73,7 +74,7 @@
     },
     "SyncedMessage": {
       "title": "SyncedMessage",
-      "description": "An E2EE-encrypted incoming SMS or remote reply inside a phone-number chat thread.",
+      "description": "An incoming SMS or remote reply inside a phone-number chat thread.",
       "type": "object",
       "properties": {
         "encryptedBody": { "type": "string" },
@@ -83,6 +84,7 @@
         "targetDeviceId": { "type": "string" },
         "dispatchStatus": { "type": "string", "enum": ["SYNCED", "PENDING_DISPATCH", "DISPATCHED", "FAILED"] },
         "statusNote": { "type": "string" },
+        "sentAtMillis": { "type": "integer" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -119,6 +121,7 @@
         "packageName": { "type": "string" },
         "appName": { "type": "string" },
         "syncEnabled": { "type": "boolean" },
+        "alertMode": { "type": "string", "enum": ["ON", "SILENT", "OFF"] },
         "notificationCount": { "type": "integer" },
         "lastNotifiedAt": { "type": "string", "format": "date-time" },
         "createdAt": { "type": "string", "format": "date-time" },

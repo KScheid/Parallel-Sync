@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.MarkChatUnread
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -85,8 +86,8 @@ import com.example.ui.components.E2eeBadge
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.StatusPill
 import com.example.ui.components.contactInitials
-import com.example.ui.components.formatClockTime
-import com.example.ui.components.formatRelativeTimestamp
+import com.example.ui.components.formatClockMillis
+import com.example.ui.components.formatRelativeMillis
 import com.example.ui.theme.BridgeMonoBody
 import com.example.ui.theme.BridgeMonoSmall
 import javax.crypto.SecretKey
@@ -104,8 +105,10 @@ fun MessagesTab(
     draftRecipient: Pair<String, String>? = null,
     onConsumeDraftRecipient: () -> Unit = {},
     onSelectThread: (String?) -> Unit,
+    onMarkAllThreadsRead: () -> Unit,
     onSendRemoteSms: (phoneNumber: String, contactName: String, body: String, targetDeviceId: String) -> Unit,
     onDeleteThread: (threadId: String) -> Unit,
+    onOpenSettings: () -> Unit,
 ) {
     var searchQuery by remember { mutableStateOf("") }
     var activeFilter by remember { mutableStateOf(ThreadFilter.ALL) }
@@ -167,6 +170,9 @@ fun MessagesTab(
                         onSearchQueryChange = { searchQuery = it },
                         activeFilter = activeFilter,
                         onFilterChange = { activeFilter = it },
+                        hasUnreadThreads = threads.any { it.unreadCount > 0L },
+                        onMarkAllThreadsRead = onMarkAllThreadsRead,
+                        onOpenSettings = onOpenSettings,
                         onSelectThread = onSelectThread,
                         onOpenNewChat = {
                             draftPhone = ""
@@ -242,6 +248,9 @@ fun MessagesTab(
                     onSearchQueryChange = { searchQuery = it },
                     activeFilter = activeFilter,
                     onFilterChange = { activeFilter = it },
+                    hasUnreadThreads = threads.any { it.unreadCount > 0L },
+                    onMarkAllThreadsRead = onMarkAllThreadsRead,
+                    onOpenSettings = onOpenSettings,
                     onSelectThread = onSelectThread,
                     onOpenNewChat = {
                         draftPhone = ""
@@ -286,6 +295,9 @@ private fun ChatThreadListPane(
     onSearchQueryChange: (String) -> Unit,
     activeFilter: ThreadFilter,
     onFilterChange: (ThreadFilter) -> Unit,
+    hasUnreadThreads: Boolean,
+    onMarkAllThreadsRead: () -> Unit,
+    onOpenSettings: () -> Unit,
     onSelectThread: (String) -> Unit,
     onOpenNewChat: () -> Unit,
 ) {
@@ -296,11 +308,11 @@ private fun ChatThreadListPane(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                    .padding(start = 20.dp, end = 8.dp, top = 12.dp, bottom = 8.dp),
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "SMS Chats",
+                        text = "Chats",
                         style = MaterialTheme.typography.headlineSmall,
                         color = MaterialTheme.colorScheme.onBackground,
                     )
@@ -314,7 +326,30 @@ private fun ChatThreadListPane(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                E2eeBadge(unlocked = e2eeUnlocked)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (hasUnreadThreads) {
+                        IconButton(
+                            onClick = onMarkAllThreadsRead,
+                            modifier = Modifier.testTag("mark_all_chats_read_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.DoneAll,
+                                contentDescription = "Mark all chats as read",
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+                    E2eeBadge(unlocked = e2eeUnlocked)
+                    IconButton(
+                        onClick = onOpenSettings,
+                        modifier = Modifier.testTag("open_settings_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Settings,
+                            contentDescription = "Settings",
+                        )
+                    }
+                }
             }
 
             OutlinedTextField(
@@ -498,7 +533,10 @@ private fun ChatThreadCard(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = formatRelativeTimestamp(thread.updatedAt ?: thread.createdAt),
+                        text = formatRelativeMillis(
+                            millis = thread.effectiveLastMessageAtMillis,
+                            fallback = thread.updatedAt ?: thread.createdAt,
+                        ),
                         style = BridgeMonoSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -862,7 +900,10 @@ private fun EncryptedChatBubble(
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
                     Text(
-                        text = formatClockTime(message.createdAt),
+                        text = formatClockMillis(
+                            millis = message.effectiveSentAtMillis,
+                            fallback = message.createdAt,
+                        ),
                         style = BridgeMonoSmall,
                         color = textColor.copy(alpha = 0.78f),
                     )

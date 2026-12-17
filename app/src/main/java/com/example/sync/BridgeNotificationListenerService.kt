@@ -57,6 +57,15 @@ class BridgeNotificationListenerService : NotificationListenerService() {
                 if (!settings.syncMode.canActAsBridge || !settings.notifSyncEnabled) return@launch
                 if (settings.e2eePassphrase.isBlank()) return@launch
 
+                // Prevent double alerts: if this notification is from the SMS app for a text
+                // we just synced via SMS_RECEIVED, skip duplicating it into Alerts.
+                if (settings.smsSyncEnabled && DeviceTelemetryHelper.isSmsAppPackage(applicationContext, pkg)) {
+                    kotlinx.coroutines.delay(450L)
+                    if (SmsRelayReceiver.wasRecentlyRelayed(body) || SmsRelayReceiver.wasRecentlyRelayed(title)) {
+                        return@launch
+                    }
+                }
+
                 val repository = BridgeLineRepository(applicationContext)
                 val allowed = repository.isAppSyncEnabled(uid, pkg, appName)
                 if (!allowed) return@launch

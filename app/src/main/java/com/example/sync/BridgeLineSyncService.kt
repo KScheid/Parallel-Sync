@@ -16,6 +16,7 @@ import com.example.crypto.BridgeCrypto
 import com.example.data.BridgeLineRepository
 import com.example.data.LocalDevicePreferences
 import com.example.data.LocalDeviceSettings
+import com.example.data.model.AppAlertMode
 import com.example.data.model.CallDirectionType
 import com.example.data.model.DispatchStatus
 import com.example.data.model.MessageDirection
@@ -41,6 +42,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
 import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
 import javax.crypto.SecretKey
 
 class BridgeLineSyncService : Service() {
@@ -68,7 +70,8 @@ class BridgeLineSyncService : Service() {
     private val processingCommandIds = Collections.synchronizedSet(HashSet<String>())
     private val seenNotificationIds = Collections.synchronizedSet(HashSet<String>())
     private val seenCallIds = Collections.synchronizedSet(HashSet<String>())
-    private val lastThreadTimestampById = HashMap<String, Long>()
+    private val lastThreadMessageMillisById = ConcurrentHashMap<String, Long>()
+    private val appAlertModes = ConcurrentHashMap<String, AppAlertMode>()
     private var threadsHydrated = false
     private var notifsHydrated = false
     private var callsHydrated = false
@@ -105,9 +108,18 @@ class BridgeLineSyncService : Service() {
         if (settingsJob == null || settingsJob?.isActive != true) {
             observeSettingsAndRunListeners(uid)
             startHeartbeatLoop(uid)
+        } else if (intent?.action == ACTION_REFRESH_OBSERVERS) {
+            currentSettings?.let { settings ->
+                ensureCallLogObserver(uid, settings, currentKey, forceReattach = false)
+            }
         }
 
         return START_STICKY
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        Log.w(TAG, "Foreground service timeout reached (fgsType=$fgsType); stopping gracefully")
+        stopSelf()
     }
 
     private fun observeSettingsAndRunListeners(uid: String) {
@@ -156,29 +168,46 @@ class BridgeLineSyncService : Service() {
                     if (signature != lastListenerConfigSignature) {
                         lastListenerConfigSignature = signature
                         startCloudListeners(uid, settings, key)
-                        updateCallLogObserver(uid, settings, key)
+                        ensureCallLogObserver(uid, settings, key, forceReattach = true)
+                    } else {
+                        ensureCallLogObserver(uid, settings, key, forceReattach = false)
                     }
                 }
         }
     }
 
     private fun startInForegroundCompat(notification: android.app.Notification) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             startForeground(
                 BridgeNotificationHelper.FOREGROUND_NOTIFICATION_ID,
                 notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING,
             )
         } else {
             startForeground(BridgeNotificationHelper.FOREGROUND_NOTIFICATION_ID, notification)
         }
     }
 
-    private fun updateCallLogObserver(uid: String, settings: LocalDeviceSettings, key: SecretKey?) {
-        unregisterCallLogObserver()
-        if (!settings.syncMode.canActAsBridge || !settings.callLogSyncEnabled || key == null) return
-        if (!DeviceTelemetryHelper.hasCallLogPermission(this)) return
+    private fun ensureCallLogObserver(
+        uid: String,
+        settings: LocalDeviceSettings,
+        key: SecretKey?,
+        forceReattach: Boolean,
+    ) {
+        val shouldObserve = settings.syncMode.canActAsBridge &&
+            settings.callLogSyncEnabled &&
+            key != null &&
+            DeviceTelemetryHelper.hasCallLogPermission(this)
 
+        if (!shouldObserve) {
+            unregisterCallLogObserver()
+            return
+        }
+        if (!forceReattach && callLogObserver != null) {
+            return
+        }
+
+        unregisterCallLogObserver()
         val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
             override fun onChange(selfChange: Boolean) {
                 super.onChange(selfChange)
@@ -220,10 +249,27 @@ class BridgeLineSyncService : Service() {
         callsHydrated = false
         seenNotificationIds.clear()
         seenCallIds.clear()
-        lastThreadTimestampById.clear()
+        lastThreadMessageMillisById.clear()
 
         syncJob = serviceScope.launch {
-            // 1. Threads listener: alerts receiving devices on incoming SMS + auto-sends queued replies on relay hosts
+            // 0. Per-app alert rules listener (On / Silent / Off)
+            launch {
+                repository.observeAppSyncRules(uid)
+                    .catch { e ->
+                        if (e is CancellationException) throw e
+                        Log.w(TAG, "App rules listener error: ${e.message}")
+                    }
+                    .collect { rules ->
+                        appAlertModes.clear()
+                        rules.forEach { rule ->
+                            if (rule.packageName.isNotBlank()) {
+                                appAlertModes[rule.packageName] = rule.parsedAlertMode
+                            }
+                        }
+                    }
+            }
+
+            // 1. Threads listener: alerts receiving phones on new incoming SMS + dispatches queued replies on sending phones
             launch {
                 repository.observeThreads(uid)
                     .catch { e ->
@@ -237,7 +283,7 @@ class BridgeLineSyncService : Service() {
                     }
             }
 
-            // 2. Notifications listener: mirrors encrypted app notifications from paired devices
+            // 2. Notifications & Call log listeners for receiving phones
             if (settings.syncMode.canReceiveSyncedData) {
                 launch {
                     repository.observeNotifications(uid)
@@ -252,7 +298,6 @@ class BridgeLineSyncService : Service() {
                         }
                 }
 
-                // 3. Call log listener: alerts receiving devices on new missed/incoming calls
                 launch {
                     repository.observeCallLogs(uid)
                         .catch { e ->
@@ -267,7 +312,7 @@ class BridgeLineSyncService : Service() {
                 }
             }
 
-            // 4. Remote Commands listener: executes remote control actions sent from linked devices
+            // 3. Remote Commands listener for sending/two-way phones
             if (settings.syncMode.canActAsBridge) {
                 launch {
                     repository.observeRemoteCommands(uid)
@@ -299,20 +344,38 @@ class BridgeLineSyncService : Service() {
 
         if (!threadsHydrated) {
             threads.forEach { t ->
-                lastThreadTimestampById[t.id] = t.updatedAt?.toDate()?.time ?: 0L
+                lastThreadMessageMillisById[t.id] = t.effectiveLastMessageAtMillis
             }
             threadsHydrated = true
             return
         }
 
-        if (!settings.alertsEnabled || !settings.syncMode.canReceiveSyncedData) return
+        if (!settings.alertsEnabled || !settings.smsAlertsEnabled || !settings.syncMode.canReceiveSyncedData) {
+            // Still track latest timestamps so unpausing later doesn't replay old alerts
+            threads.forEach { t ->
+                val cur = t.effectiveLastMessageAtMillis
+                val prev = lastThreadMessageMillisById[t.id] ?: 0L
+                if (cur > prev) lastThreadMessageMillisById[t.id] = cur
+            }
+            return
+        }
 
+        val now = System.currentTimeMillis()
         threads.forEach { thread ->
-            val currentTs = thread.updatedAt?.toDate()?.time ?: 0L
-            val prevTs = lastThreadTimestampById[thread.id]
-            lastThreadTimestampById[thread.id] = currentTs
-            val isFresh = prevTs == null || currentTs > prevTs
-            if (!isFresh || thread.lastSenderDeviceId == settings.deviceId) return@forEach
+            val currentMsgAt = thread.effectiveLastMessageAtMillis
+            val prevMsgAt = lastThreadMessageMillisById[thread.id]
+            lastThreadMessageMillisById[thread.id] = maxOf(prevMsgAt ?: 0L, currentMsgAt)
+
+            // Only alert on genuinely new, recent, unread incoming texts from another phone
+            val isNewMessage = prevMsgAt == null || currentMsgAt > prevMsgAt
+            val isRecent = currentMsgAt <= 0L || (now - currentMsgAt) <= RECENT_ALERT_WINDOW_MILLIS
+            if (!isNewMessage ||
+                !isRecent ||
+                thread.unreadCount <= 0L ||
+                thread.lastSenderDeviceId == settings.deviceId
+            ) {
+                return@forEach
+            }
 
             if (thread.parsedLastDirection == MessageDirection.INCOMING_SMS) {
                 val contact = BridgeCrypto.decrypt(thread.encryptedContactName, key)
@@ -350,7 +413,7 @@ class BridgeLineSyncService : Service() {
                         threadId = thread.id,
                         messageId = msg.id,
                         status = DispatchStatus.FAILED,
-                        statusNote = "Could not decrypt reply — check E2EE passphrase on ${settings.deviceName}",
+                        statusNote = "Couldn't read reply — check passphrase on ${settings.deviceName}",
                     )
                     continue
                 }
@@ -376,7 +439,7 @@ class BridgeLineSyncService : Service() {
                             threadId = thread.id,
                             messageId = msg.id,
                             status = DispatchStatus.FAILED,
-                            statusNote = err.localizedMessage ?: "Carrier SMS send failed",
+                            statusNote = err.localizedMessage ?: "Couldn't send text",
                         )
                     }
                 )
@@ -396,24 +459,27 @@ class BridgeLineSyncService : Service() {
             notifsHydrated = true
             return
         }
-        if (!settings.alertsEnabled) return
 
         notifications.forEach { notif ->
-            if (notif.id.isNotBlank() &&
-                seenNotificationIds.add(notif.id) &&
-                notif.sourceDeviceId != settings.deviceId
-            ) {
-                val title = BridgeCrypto.decryptOrPlaceholder(notif.encryptedTitle, key)
-                val body = BridgeCrypto.decryptOrPlaceholder(notif.encryptedBody, key)
-                BridgeNotificationHelper.postMirroredAppNotification(
-                    context = this,
-                    notifId = notif.id,
-                    appName = notif.appName,
-                    sourceDeviceName = notif.sourceDeviceName,
-                    title = title,
-                    body = body,
-                )
-            }
+            if (notif.id.isBlank()) return@forEach
+            val isNew = seenNotificationIds.add(notif.id)
+            if (!isNew || notif.sourceDeviceId == settings.deviceId) return@forEach
+
+            if (!settings.alertsEnabled || !settings.appNotifAlertsEnabled) return@forEach
+
+            val appMode = appAlertModes[notif.packageName] ?: AppAlertMode.ON
+            if (appMode != AppAlertMode.ON) return@forEach
+
+            val title = BridgeCrypto.decryptOrPlaceholder(notif.encryptedTitle, key)
+            val body = BridgeCrypto.decryptOrPlaceholder(notif.encryptedBody, key)
+            BridgeNotificationHelper.postMirroredAppNotification(
+                context = this,
+                notifId = notif.id,
+                appName = notif.appName,
+                sourceDeviceName = notif.sourceDeviceName,
+                title = title,
+                body = body,
+            )
         }
     }
 
@@ -427,15 +493,15 @@ class BridgeLineSyncService : Service() {
             callsHydrated = true
             return
         }
-        if (!settings.alertsEnabled) return
 
         calls.forEach { call ->
-            if (call.id.isNotBlank() &&
-                seenCallIds.add(call.id) &&
-                call.sourceDeviceId != settings.deviceId &&
-                !call.read &&
-                call.parsedCallType == CallDirectionType.MISSED
-            ) {
+            if (call.id.isBlank()) return@forEach
+            val isNew = seenCallIds.add(call.id)
+            if (!isNew || call.sourceDeviceId == settings.deviceId) return@forEach
+
+            if (!settings.alertsEnabled || !settings.missedCallAlertsEnabled) return@forEach
+
+            if (!call.read && call.parsedCallType == CallDirectionType.MISSED) {
                 val contact = BridgeCrypto.decryptOrPlaceholder(call.encryptedContactName, key)
                 val number = BridgeCrypto.decrypt(call.encryptedPhoneNumber, key).orEmpty()
                 val display = if (contact != number && number.isNotBlank()) "$contact ($number)" else contact
@@ -506,7 +572,7 @@ class BridgeLineSyncService : Service() {
                             uid,
                             cmd.id,
                             RemoteCommandStatus.FAILED,
-                            err.localizedMessage ?: "Command failed"
+                            err.localizedMessage ?: "Action failed"
                         )
                     }
                 )
@@ -522,12 +588,18 @@ class BridgeLineSyncService : Service() {
         key: SecretKey?,
     ): Result<String> {
         if (key == null) {
-            return Result.failure(IllegalStateException("Set E2EE passphrase on ${settings.deviceName} first"))
+            return Result.failure(IllegalStateException("Enter your passphrase on ${settings.deviceName} first"))
         }
         val smsResult = DeviceTelemetryHelper.readRecentSmsInbox(this, limit = 25)
         val entries = smsResult.getOrElse { return Result.failure(it) }
         var imported = 0
         for (entry in entries) {
+            val msgId = BridgeLineRepository.buildSmsMessageId(
+                phoneNumber = entry.address,
+                direction = if (entry.incoming) MessageDirection.INCOMING_SMS else MessageDirection.OUTGOING_REPLY,
+                sentAtMillis = entry.dateMillis,
+                body = entry.body,
+            )
             val encName = BridgeCrypto.encrypt(entry.contactName.take(80), key)
             val encBody = BridgeCrypto.encrypt(entry.body.take(2000), key)
             val encPreview = BridgeCrypto.encrypt(entry.body.take(160), key)
@@ -541,7 +613,9 @@ class BridgeLineSyncService : Service() {
                     sourceDeviceId = settings.deviceId,
                     sourceDeviceName = settings.deviceName,
                     incrementUnread = false,
-                ).map { Unit }
+                    sentAtMillis = entry.dateMillis,
+                    deterministicMessageId = msgId,
+                )
             } else {
                 repository.sendEncryptedReply(
                     userId = uid,
@@ -553,11 +627,20 @@ class BridgeLineSyncService : Service() {
                     sourceDeviceName = settings.deviceName,
                     targetDeviceId = settings.deviceId,
                     initialStatus = DispatchStatus.DISPATCHED,
-                ).map { Unit }
+                    sentAtMillis = entry.dateMillis,
+                    deterministicMessageId = msgId,
+                )
             }
-            if (res.isSuccess) imported++
+            if (res.getOrNull()?.skipped == false) {
+                imported++
+            }
         }
-        return Result.success("Imported $imported encrypted SMS messages")
+        val message = if (imported > 0) {
+            "Synced $imported new text${if (imported == 1) "" else "s"}"
+        } else {
+            "Texts are already up to date"
+        }
+        return Result.success(message)
     }
 
     private suspend fun executeSyncCallLogs(
@@ -568,7 +651,7 @@ class BridgeLineSyncService : Service() {
         markAsRead: Boolean,
     ): Result<String> {
         if (key == null) {
-            return Result.failure(IllegalStateException("Set E2EE passphrase on ${settings.deviceName} first"))
+            return Result.failure(IllegalStateException("Enter your passphrase on ${settings.deviceName} first"))
         }
         val callResult = DeviceTelemetryHelper.readRecentCallLogs(this, limit = limit)
         val entries = callResult.getOrElse { return Result.failure(it) }
@@ -594,7 +677,12 @@ class BridgeLineSyncService : Service() {
             sourceDeviceName = settings.deviceName,
             markAsRead = markAsRead,
         ).getOrElse { return Result.failure(it) }
-        return Result.success("Synced $syncedCount new call log entries")
+        val message = if (syncedCount > 0) {
+            "Synced $syncedCount new call${if (syncedCount == 1) "" else "s"}"
+        } else {
+            "Call history is already up to date"
+        }
+        return Result.success(message)
     }
 
     private fun startHeartbeatLoop(uid: String) {
@@ -602,7 +690,8 @@ class BridgeLineSyncService : Service() {
         heartbeatJob = serviceScope.launch {
             while (true) {
                 delay(60_000L)
-                val devId = currentSettings?.deviceId.orEmpty()
+                val settings = currentSettings
+                val devId = settings?.deviceId.orEmpty()
                 if (Firebase.auth.currentUser?.uid == uid) {
                     if (devId.isNotBlank()) {
                         val telemetry = DeviceTelemetryHelper.collectTelemetry(this@BridgeLineSyncService)
@@ -615,6 +704,9 @@ class BridgeLineSyncService : Service() {
                             ringerMode = telemetry.ringerMode,
                             networkType = telemetry.networkType,
                         )
+                        if (settings != null) {
+                            ensureCallLogObserver(uid, settings, currentKey, forceReattach = false)
+                        }
                     }
                 } else {
                     stopSelf()
@@ -658,6 +750,8 @@ class BridgeLineSyncService : Service() {
         private const val TAG = "BridgeLineSyncSvc"
         private const val ACTION_START = "com.example.sync.ACTION_START"
         private const val ACTION_STOP = "com.example.sync.ACTION_STOP"
+        private const val ACTION_REFRESH_OBSERVERS = "com.example.sync.ACTION_REFRESH_OBSERVERS"
+        private const val RECENT_ALERT_WINDOW_MILLIS = 5 * 60_000L
 
         private val _isRunning = MutableStateFlow(false)
         val isRunningFlow: StateFlow<Boolean> = _isRunning.asStateFlow()
@@ -667,6 +761,18 @@ class BridgeLineSyncService : Service() {
                 action = ACTION_START
             }
             ContextCompat.startForegroundService(context, intent)
+        }
+
+        fun refreshObservers(context: Context) {
+            if (!_isRunning.value) return
+            val intent = Intent(context, BridgeLineSyncService::class.java).apply {
+                action = ACTION_REFRESH_OBSERVERS
+            }
+            try {
+                ContextCompat.startForegroundService(context, intent)
+            } catch (e: Exception) {
+                Log.w(TAG, "Unable to refresh observers: ${e.message}")
+            }
         }
 
         fun stop(context: Context) {

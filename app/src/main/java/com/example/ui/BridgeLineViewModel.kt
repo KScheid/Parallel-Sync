@@ -8,10 +8,11 @@ import com.example.crypto.BridgeCrypto
 import com.example.data.BridgeLineRepository
 import com.example.data.LocalDevicePreferences
 import com.example.data.LocalDeviceSettings
+import com.example.data.model.AppAlertMode
 import com.example.data.model.AppSyncRule
-import com.example.data.model.CallDirectionType
 import com.example.data.model.DeviceProfile
 import com.example.data.model.DispatchStatus
+import com.example.data.model.MessageDirection
 import com.example.data.model.MessageThread
 import com.example.data.model.RemoteCommand
 import com.example.data.model.RemoteCommandType
@@ -39,15 +40,17 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.crypto.SecretKey
 
 enum class AppDestination(val route: String, val label: String) {
     MESSAGES("messages", "Chats"),
     CALLS("calls", "Calls"),
     NOTIFICATIONS("notifications", "Alerts"),
-    REMOTE("remote", "Remote"),
+    REMOTE("remote", "Phones"),
 }
 
 enum class ThreadFilter(val label: String) {
@@ -61,6 +64,14 @@ enum class VaultStatus {
     UNLOCKED,
     WRONG_PASSPHRASE,
 }
+
+data class SnackbarEvent(
+    val id: Long = System.nanoTime(),
+    val message: String,
+    val actionLabel: String? = null,
+    val onAction: (() -> Unit)? = null,
+    val onDismiss: (() -> Unit)? = null,
+)
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class BridgeLineViewModel(
@@ -77,6 +88,9 @@ class BridgeLineViewModel(
             deviceName = LocalDevicePreferences.defaultDeviceName(),
             syncMode = SyncMode.TWO_WAY,
             alertsEnabled = true,
+            smsAlertsEnabled = true,
+            missedCallAlertsEnabled = true,
+            appNotifAlertsEnabled = true,
             smsSyncEnabled = true,
             notifSyncEnabled = true,
             callLogSyncEnabled = true,
@@ -138,11 +152,11 @@ class BridgeLineViewModel(
 
     val devicesState: StateFlow<UiState<List<DeviceProfile>>> = repository
         .observeDevices(currentUserId)
-        .asUiState("Failed to load paired devices")
+        .asUiState("Failed to load paired phones")
 
     val threadsState: StateFlow<UiState<List<MessageThread>>> = repository
         .observeThreads(currentUserId)
-        .asUiState("Failed to load SMS chats")
+        .asUiState("Failed to load text chats")
 
     val notificationsState: StateFlow<UiState<List<SyncedNotification>>> = repository
         .observeNotifications(currentUserId)
@@ -150,11 +164,11 @@ class BridgeLineViewModel(
 
     val appSyncRulesState: StateFlow<UiState<List<AppSyncRule>>> = repository
         .observeAppSyncRules(currentUserId)
-        .asUiState("Failed to load per-app sync settings")
+        .asUiState("Failed to load per-app settings")
 
     val remoteCommandsState: StateFlow<UiState<List<RemoteCommand>>> = repository
         .observeRemoteCommands(currentUserId)
-        .asUiState("Failed to load remote command history")
+        .asUiState("Failed to load recent actions")
 
     val callLogsState: StateFlow<UiState<List<SyncedCallLog>>> = repository
         .observeCallLogs(currentUserId)
@@ -190,8 +204,14 @@ class BridgeLineViewModel(
             initialValue = UiState.Loading
         )
 
-    private val _snackbarMessage = MutableStateFlow<String?>(null)
-    val snackbarMessage: StateFlow<String?> = _snackbarMessage.asStateFlow()
+    private val _pendingDeletedNotifIds = MutableStateFlow<Set<String>>(emptySet())
+    val pendingDeletedNotifIds: StateFlow<Set<String>> = _pendingDeletedNotifIds.asStateFlow()
+
+    private val _pendingDeletedCallIds = MutableStateFlow<Set<String>>(emptySet())
+    val pendingDeletedCallIds: StateFlow<Set<String>> = _pendingDeletedCallIds.asStateFlow()
+
+    private val _snackbarEvent = MutableStateFlow<SnackbarEvent?>(null)
+    val snackbarEvent: StateFlow<SnackbarEvent?> = _snackbarEvent.asStateFlow()
 
     private val _isBusy = MutableStateFlow(false)
     val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
@@ -213,12 +233,33 @@ class BridgeLineViewModel(
                 initialValue = UiState.Loading
             )
 
-    fun clearSnackbar() {
-        _snackbarMessage.value = null
+    private fun postSnackbar(
+        message: String,
+        actionLabel: String? = null,
+        onAction: (() -> Unit)? = null,
+        onDismiss: (() -> Unit)? = null,
+    ) {
+        _snackbarEvent.value?.onDismiss?.invoke()
+        _snackbarEvent.value = SnackbarEvent(
+            message = message,
+            actionLabel = actionLabel,
+            onAction = onAction,
+            onDismiss = onDismiss,
+        )
+    }
+
+    fun clearSnackbar(eventId: Long) {
+        if (_snackbarEvent.value?.id == eventId) {
+            _snackbarEvent.value = null
+        }
     }
 
     fun showMessage(msg: String) {
-        _snackbarMessage.value = msg
+        postSnackbar(message = msg)
+    }
+
+    fun refreshPermissionsAndObservers(context: Context) {
+        BridgeLineSyncService.refreshObservers(context.applicationContext)
     }
 
     fun selectThread(threadId: String?) {
@@ -260,6 +301,7 @@ class BridgeLineViewModel(
         callLogSyncEnabled: Boolean,
         e2eePassphrase: String,
         startLiveSyncNow: Boolean,
+        onCompleted: ((Boolean) -> Unit)? = null,
     ) {
         viewModelScope.launch {
             _isBusy.value = true
@@ -269,7 +311,8 @@ class BridgeLineViewModel(
                 val effectivePass = e2eePassphrase.trim().ifEmpty { existingSnapshot.e2eePassphrase }
 
                 if (effectivePass.length < 6) {
-                    _snackbarMessage.value = "Encryption passphrase must be at least 6 characters"
+                    postSnackbar("Passphrase must be at least 6 characters")
+                    onCompleted?.invoke(false)
                     return@launch
                 }
 
@@ -280,7 +323,8 @@ class BridgeLineViewModel(
                 if (cloudVault != null && cloudVault.keyCheckCiphertext.isNotBlank()) {
                     val matches = BridgeCrypto.verifyKeyCheckToken(cloudVault.keyCheckCiphertext, key)
                     if (!matches) {
-                        _snackbarMessage.value = "Passphrase doesn't match your other paired phone"
+                        postSnackbar("Passphrase doesn't match your other paired phone")
+                        onCompleted?.invoke(false)
                         return@launch
                     }
                 } else {
@@ -325,10 +369,12 @@ class BridgeLineViewModel(
 
                 result.fold(
                     onSuccess = {
-                        _snackbarMessage.value = "Saved & E2EE unlocked (${syncMode.shortLabel})"
+                        postSnackbar("Saved & connected (${syncMode.shortLabel})")
+                        onCompleted?.invoke(true)
                     },
                     onFailure = { error ->
-                        _snackbarMessage.value = error.localizedMessage ?: "Failed to save device settings"
+                        postSnackbar(error.localizedMessage ?: "Couldn't save phone settings")
+                        onCompleted?.invoke(false)
                     }
                 )
             } finally {
@@ -337,11 +383,84 @@ class BridgeLineViewModel(
         }
     }
 
+    fun setAlertPreferences(
+        context: Context,
+        alertsEnabled: Boolean,
+        smsAlertsEnabled: Boolean,
+        missedCallAlertsEnabled: Boolean,
+        appNotifAlertsEnabled: Boolean,
+    ) {
+        viewModelScope.launch {
+            preferences.setAlertPreferences(
+                alertsEnabled = alertsEnabled,
+                smsAlertsEnabled = smsAlertsEnabled,
+                missedCallAlertsEnabled = missedCallAlertsEnabled,
+                appNotifAlertsEnabled = appNotifAlertsEnabled,
+            )
+            val snapshot = preferences.getSnapshot()
+            if (snapshot.deviceId.isNotBlank()) {
+                val telemetry = DeviceTelemetryHelper.collectTelemetry(context)
+                repository.registerOrUpdateDevice(
+                    userId = currentUserId,
+                    deviceId = snapshot.deviceId,
+                    name = snapshot.deviceName,
+                    syncMode = snapshot.syncMode,
+                    alertsEnabled = alertsEnabled,
+                    smsSyncEnabled = snapshot.smsSyncEnabled,
+                    notifSyncEnabled = snapshot.notifSyncEnabled,
+                    callLogSyncEnabled = snapshot.callLogSyncEnabled,
+                    liveSyncActive = BridgeLineSyncService.isRunningFlow.value,
+                    platformModel = LocalDevicePreferences.defaultDeviceName(),
+                    batteryPercent = telemetry.batteryPercent,
+                    charging = telemetry.charging,
+                    ringerMode = telemetry.ringerMode,
+                    networkType = telemetry.networkType,
+                )
+            }
+        }
+    }
+
+    fun setSharingPreferences(
+        context: Context,
+        smsSyncEnabled: Boolean,
+        notifSyncEnabled: Boolean,
+        callLogSyncEnabled: Boolean,
+    ) {
+        viewModelScope.launch {
+            preferences.setSharingPreferences(
+                smsSyncEnabled = smsSyncEnabled,
+                notifSyncEnabled = notifSyncEnabled,
+                callLogSyncEnabled = callLogSyncEnabled,
+            )
+            val snapshot = preferences.getSnapshot()
+            if (snapshot.deviceId.isNotBlank()) {
+                val telemetry = DeviceTelemetryHelper.collectTelemetry(context)
+                repository.registerOrUpdateDevice(
+                    userId = currentUserId,
+                    deviceId = snapshot.deviceId,
+                    name = snapshot.deviceName,
+                    syncMode = snapshot.syncMode,
+                    alertsEnabled = snapshot.alertsEnabled,
+                    smsSyncEnabled = smsSyncEnabled,
+                    notifSyncEnabled = notifSyncEnabled,
+                    callLogSyncEnabled = callLogSyncEnabled,
+                    liveSyncActive = BridgeLineSyncService.isRunningFlow.value,
+                    platformModel = LocalDevicePreferences.defaultDeviceName(),
+                    batteryPercent = telemetry.batteryPercent,
+                    charging = telemetry.charging,
+                    ringerMode = telemetry.ringerMode,
+                    networkType = telemetry.networkType,
+                )
+            }
+            BridgeLineSyncService.refreshObservers(context.applicationContext)
+        }
+    }
+
     fun updateE2eePassphrase(context: Context, passphrase: String, forceResetVault: Boolean = false) {
         viewModelScope.launch {
             val clean = passphrase.trim()
             if (clean.length < 6) {
-                _snackbarMessage.value = "Passphrase must be at least 6 characters"
+                postSnackbar("Passphrase must be at least 6 characters")
                 return@launch
             }
             _isBusy.value = true
@@ -352,7 +471,7 @@ class BridgeLineViewModel(
                 val cloudVault = repository.getVaultConfig(currentUserId).getOrNull()
                 if (!forceResetVault && cloudVault != null && cloudVault.keyCheckCiphertext.isNotBlank()) {
                     if (!BridgeCrypto.verifyKeyCheckToken(cloudVault.keyCheckCiphertext, key)) {
-                        _snackbarMessage.value = "Incorrect passphrase for this account's encrypted data"
+                        postSnackbar("That passphrase doesn't match your other phone")
                         return@launch
                     }
                 } else {
@@ -363,7 +482,7 @@ class BridgeLineViewModel(
                 if (BridgeLineSyncService.isRunningFlow.value) {
                     BridgeLineSyncService.start(context.applicationContext)
                 }
-                _snackbarMessage.value = "End-to-end encryption unlocked"
+                postSnackbar("Passphrase unlocked")
             } finally {
                 _isBusy.value = false
             }
@@ -377,7 +496,7 @@ class BridgeLineViewModel(
             val telemetry = DeviceTelemetryHelper.collectTelemetry(context)
             if (enable) {
                 BridgeLineSyncService.start(context.applicationContext)
-                _snackbarMessage.value = "Live encrypted sync started"
+                postSnackbar("Background sync started")
             } else {
                 BridgeLineSyncService.stop(context.applicationContext)
                 repository.updateTelemetryHeartbeat(
@@ -389,7 +508,7 @@ class BridgeLineViewModel(
                     ringerMode = telemetry.ringerMode,
                     networkType = telemetry.networkType,
                 )
-                _snackbarMessage.value = "Live sync paused"
+                postSnackbar("Background sync paused")
             }
         }
     }
@@ -414,7 +533,7 @@ class BridgeLineViewModel(
         viewModelScope.launch {
             val key = derivedKey.value
             if (key == null || vaultStatus.value != VaultStatus.UNLOCKED) {
-                _snackbarMessage.value = "Set or unlock your E2EE passphrase before sending encrypted SMS"
+                postSnackbar("Enter your passphrase before sending texts")
                 return@launch
             }
             val snapshot = preferences.getSnapshot()
@@ -433,13 +552,14 @@ class BridgeLineViewModel(
                 sourceDeviceName = snapshot.deviceName,
                 targetDeviceId = targetDeviceId,
                 initialStatus = DispatchStatus.PENDING_DISPATCH,
+                sentAtMillis = System.currentTimeMillis(),
             )
             result.fold(
-                onSuccess = { (threadId, _) ->
-                    onSent(threadId)
+                onSuccess = { syncRes ->
+                    onSent(syncRes.threadId)
                 },
                 onFailure = { err ->
-                    _snackbarMessage.value = err.localizedMessage ?: "Failed to queue encrypted SMS"
+                    postSnackbar(err.localizedMessage ?: "Couldn't queue text")
                 }
             )
         }
@@ -449,7 +569,7 @@ class BridgeLineViewModel(
         viewModelScope.launch {
             val key = derivedKey.value
             if (key == null || vaultStatus.value != VaultStatus.UNLOCKED) {
-                _snackbarMessage.value = "Unlock E2EE passphrase first"
+                postSnackbar("Enter your passphrase first")
                 return@launch
             }
             _isBusy.value = true
@@ -459,11 +579,17 @@ class BridgeLineViewModel(
                     DeviceTelemetryHelper.readRecentSmsInbox(context, limit = 25)
                 }
                 val entries = smsResult.getOrElse { err ->
-                    _snackbarMessage.value = err.localizedMessage ?: "Grant READ_SMS permission first"
+                    postSnackbar(err.localizedMessage ?: "Allow SMS permission first")
                     return@launch
                 }
-                var count = 0
+                var imported = 0
                 for (entry in entries) {
+                    val msgId = BridgeLineRepository.buildSmsMessageId(
+                        phoneNumber = entry.address,
+                        direction = if (entry.incoming) MessageDirection.INCOMING_SMS else MessageDirection.OUTGOING_REPLY,
+                        sentAtMillis = entry.dateMillis,
+                        body = entry.body,
+                    )
                     val encName = BridgeCrypto.encrypt(entry.contactName.take(80), key)
                     val encBody = BridgeCrypto.encrypt(entry.body.take(2000), key)
                     val encPreview = BridgeCrypto.encrypt(entry.body.take(160), key)
@@ -477,7 +603,9 @@ class BridgeLineViewModel(
                             sourceDeviceId = snapshot.deviceId,
                             sourceDeviceName = snapshot.deviceName,
                             incrementUnread = false,
-                        ).map { Unit }
+                            sentAtMillis = entry.dateMillis,
+                            deterministicMessageId = msgId,
+                        )
                     } else {
                         repository.sendEncryptedReply(
                             userId = currentUserId,
@@ -489,14 +617,34 @@ class BridgeLineViewModel(
                             sourceDeviceName = snapshot.deviceName,
                             targetDeviceId = snapshot.deviceId,
                             initialStatus = DispatchStatus.DISPATCHED,
-                        ).map { Unit }
+                            sentAtMillis = entry.dateMillis,
+                            deterministicMessageId = msgId,
+                        )
                     }
-                    if (res.isSuccess) count++
+                    if (res.getOrNull()?.skipped == false) {
+                        imported++
+                    }
                 }
-                _snackbarMessage.value = "Synced $count encrypted SMS messages from this phone"
+                postSnackbar(
+                    if (imported > 0) "Synced $imported new text${if (imported == 1) "" else "s"}"
+                    else "Texts are already up to date"
+                )
             } finally {
                 _isBusy.value = false
             }
+        }
+    }
+
+    fun markAllThreadsRead() {
+        viewModelScope.launch {
+            repository.markAllThreadsRead(currentUserId).fold(
+                onSuccess = { count ->
+                    if (count > 0) postSnackbar("Marked all chats as read")
+                },
+                onFailure = { err ->
+                    postSnackbar(err.localizedMessage ?: "Couldn't mark chats as read")
+                }
+            )
         }
     }
 
@@ -506,28 +654,29 @@ class BridgeLineViewModel(
                 _selectedThreadId.value = null
             }
             repository.deleteThread(currentUserId, threadId).fold(
-                onSuccess = { _snackbarMessage.value = "Chat deleted" },
+                onSuccess = { postSnackbar("Chat deleted") },
                 onFailure = { err ->
-                    _snackbarMessage.value = err.localizedMessage ?: "Failed to delete chat"
+                    postSnackbar(err.localizedMessage ?: "Couldn't delete chat")
                 }
             )
         }
     }
 
-    // --- Notification History & Per-App Sync Controls ---
+    // --- Notification History & Per-App Controls ---
 
-    fun toggleAppSyncRule(packageName: String, appName: String, enabled: Boolean) {
+    fun setAppAlertMode(packageName: String, appName: String, mode: AppAlertMode) {
         viewModelScope.launch {
-            repository.setAppSyncEnabled(currentUserId, packageName, appName, enabled).fold(
+            repository.setAppAlertMode(currentUserId, packageName, appName, mode).fold(
                 onSuccess = {
-                    _snackbarMessage.value = if (enabled) {
-                        "Syncing enabled for $appName"
-                    } else {
-                        "Syncing turned off for $appName"
+                    val msg = when (mode) {
+                        AppAlertMode.ON -> "$appName alerts turned on"
+                        AppAlertMode.SILENT -> "$appName set to Silent (saved, no alert)"
+                        AppAlertMode.OFF -> "$appName turned off"
                     }
+                    postSnackbar(msg)
                 },
                 onFailure = { err ->
-                    _snackbarMessage.value = err.localizedMessage ?: "Could not update app sync rule"
+                    postSnackbar(err.localizedMessage ?: "Couldn't update app setting")
                 }
             )
         }
@@ -539,32 +688,61 @@ class BridgeLineViewModel(
         }
     }
 
-    fun deleteNotification(notifId: String) {
+    fun markAllNotificationsRead() {
         viewModelScope.launch {
-            repository.deleteNotification(currentUserId, notifId).onFailure { err ->
-                _snackbarMessage.value = err.localizedMessage ?: "Failed to delete notification"
-            }
-        }
-    }
-
-    fun clearNotificationsForApp(packageName: String, appName: String) {
-        viewModelScope.launch {
-            repository.clearNotificationsForApp(currentUserId, packageName).fold(
-                onSuccess = { _snackbarMessage.value = "Cleared $appName history" },
+            repository.markAllNotificationsRead(currentUserId).fold(
+                onSuccess = { count ->
+                    if (count > 0) postSnackbar("Marked all alerts as read")
+                },
                 onFailure = { err ->
-                    _snackbarMessage.value = err.localizedMessage ?: "Failed to clear notifications"
+                    postSnackbar(err.localizedMessage ?: "Couldn't mark alerts as read")
                 }
             )
         }
     }
 
-    // --- Encrypted Call Log Sync ---
+    fun requestDeleteNotificationWithUndo(notifId: String) {
+        _pendingDeletedNotifIds.update { it + notifId }
+        val handled = AtomicBoolean(false)
+        postSnackbar(
+            message = "Notification deleted",
+            actionLabel = "Undo",
+            onAction = {
+                if (handled.compareAndSet(false, true)) {
+                    _pendingDeletedNotifIds.update { it - notifId }
+                }
+            },
+            onDismiss = {
+                if (handled.compareAndSet(false, true)) {
+                    viewModelScope.launch {
+                        repository.deleteNotification(currentUserId, notifId).onFailure { err ->
+                            postSnackbar(err.localizedMessage ?: "Couldn't delete notification")
+                        }
+                        _pendingDeletedNotifIds.update { it - notifId }
+                    }
+                }
+            },
+        )
+    }
+
+    fun clearNotificationsForApp(packageName: String, appName: String) {
+        viewModelScope.launch {
+            repository.clearNotificationsForApp(currentUserId, packageName).fold(
+                onSuccess = { postSnackbar("Cleared $appName history") },
+                onFailure = { err ->
+                    postSnackbar(err.localizedMessage ?: "Couldn't clear notifications")
+                }
+            )
+        }
+    }
+
+    // --- Call History Sync ---
 
     fun importLocalCallLogsNow(context: Context) {
         viewModelScope.launch {
             val key = derivedKey.value
             if (key == null || vaultStatus.value != VaultStatus.UNLOCKED) {
-                _snackbarMessage.value = "Unlock E2EE passphrase first"
+                postSnackbar("Enter your passphrase first")
                 return@launch
             }
             _isBusy.value = true
@@ -574,7 +752,7 @@ class BridgeLineViewModel(
                     DeviceTelemetryHelper.readRecentCallLogs(context, limit = 40)
                 }
                 val entries = callResult.getOrElse { err ->
-                    _snackbarMessage.value = err.localizedMessage ?: "Grant Call Log permission first"
+                    postSnackbar(err.localizedMessage ?: "Allow Call History permission first")
                     return@launch
                 }
                 val payloads = entries.map { entry ->
@@ -599,14 +777,13 @@ class BridgeLineViewModel(
                     markAsRead = true,
                 ).fold(
                     onSuccess = { count ->
-                        _snackbarMessage.value = if (count > 0) {
-                            "Synced $count encrypted call log entries"
-                        } else {
-                            "Call history is already up to date"
-                        }
+                        postSnackbar(
+                            if (count > 0) "Synced $count new call${if (count == 1) "" else "s"}"
+                            else "Call history is already up to date"
+                        )
                     },
                     onFailure = { err ->
-                        _snackbarMessage.value = err.localizedMessage ?: "Failed to sync call logs"
+                        postSnackbar(err.localizedMessage ?: "Couldn't sync call history")
                     }
                 )
             } finally {
@@ -621,26 +798,55 @@ class BridgeLineViewModel(
         }
     }
 
-    fun deleteCallLog(callId: String) {
+    fun markAllCallLogsRead() {
         viewModelScope.launch {
-            repository.deleteCallLog(currentUserId, callId).onFailure { err ->
-                _snackbarMessage.value = err.localizedMessage ?: "Failed to delete call entry"
-            }
-        }
-    }
-
-    fun clearAllCallLogs() {
-        viewModelScope.launch {
-            repository.clearCallLogs(currentUserId).fold(
-                onSuccess = { _snackbarMessage.value = "Cleared call history" },
+            repository.markAllCallLogsRead(currentUserId).fold(
+                onSuccess = { count ->
+                    if (count > 0) postSnackbar("Marked missed calls as read")
+                },
                 onFailure = { err ->
-                    _snackbarMessage.value = err.localizedMessage ?: "Failed to clear call history"
+                    postSnackbar(err.localizedMessage ?: "Couldn't mark calls as read")
                 }
             )
         }
     }
 
-    // --- Remote Control Commands ---
+    fun requestDeleteCallLogWithUndo(callId: String) {
+        _pendingDeletedCallIds.update { it + callId }
+        val handled = AtomicBoolean(false)
+        postSnackbar(
+            message = "Call removed",
+            actionLabel = "Undo",
+            onAction = {
+                if (handled.compareAndSet(false, true)) {
+                    _pendingDeletedCallIds.update { it - callId }
+                }
+            },
+            onDismiss = {
+                if (handled.compareAndSet(false, true)) {
+                    viewModelScope.launch {
+                        repository.deleteCallLog(currentUserId, callId).onFailure { err ->
+                            postSnackbar(err.localizedMessage ?: "Couldn't delete call")
+                        }
+                        _pendingDeletedCallIds.update { it - callId }
+                    }
+                }
+            },
+        )
+    }
+
+    fun clearAllCallLogs() {
+        viewModelScope.launch {
+            repository.clearCallLogs(currentUserId).fold(
+                onSuccess = { postSnackbar("Cleared call history") },
+                onFailure = { err ->
+                    postSnackbar(err.localizedMessage ?: "Couldn't clear call history")
+                }
+            )
+        }
+    }
+
+    // --- Remote Control Actions ---
 
     fun sendRemoteCommand(targetDeviceId: String, commandType: RemoteCommandType) {
         viewModelScope.launch {
@@ -653,10 +859,10 @@ class BridgeLineViewModel(
                 commandType = commandType,
             ).fold(
                 onSuccess = {
-                    _snackbarMessage.value = "Sent '${commandType.label}' to paired phone"
+                    postSnackbar("Sent '${commandType.label}' to paired phone")
                 },
                 onFailure = { err ->
-                    _snackbarMessage.value = err.localizedMessage ?: "Failed to send remote command"
+                    postSnackbar(err.localizedMessage ?: "Couldn't send action")
                 }
             )
         }
@@ -665,9 +871,9 @@ class BridgeLineViewModel(
     fun removeDevice(deviceId: String) {
         viewModelScope.launch {
             repository.removeDevice(currentUserId, deviceId).fold(
-                onSuccess = { _snackbarMessage.value = "Device unlinked" },
+                onSuccess = { postSnackbar("Phone unlinked") },
                 onFailure = { err ->
-                    _snackbarMessage.value = err.localizedMessage ?: "Failed to unlink device"
+                    postSnackbar(err.localizedMessage ?: "Couldn't unlink phone")
                 }
             )
         }
