@@ -1,3 +1,5 @@
+<img src="app/src/main/res/drawable/img_bridgeline_icon.png" alt="Parallel app icon" width="120" />
+
 # Parallel
 
 Two-phone SMS chat, call history, notification history, and remote phone control for Android, with no server to host. Message and notification content is encrypted on your phone before it syncs. Some details, including the phone numbers you text, are not (see [What's encrypted](#whats-encrypted)). Built with Firebase Firestore and Jetpack Compose.
