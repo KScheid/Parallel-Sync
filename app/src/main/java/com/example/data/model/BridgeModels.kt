@@ -235,9 +235,14 @@ data class SyncedNotification(
     val sourceDeviceId: String = "",
     val sourceDeviceName: String = "",
     val read: Boolean = false,
+    val postedAtMillis: Long = 0L,
     @ServerTimestamp val postedAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
-)
+) {
+    val effectivePostedAtMillis: Long
+        get() = if (postedAtMillis > 0L) postedAtMillis
+        else postedAt?.toDate()?.time ?: 0L
+}
 
 @Keep
 @IgnoreExtraProperties

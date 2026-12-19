@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -30,6 +31,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.DoneAll
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Sync
@@ -38,12 +40,15 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -65,6 +70,7 @@ import com.example.data.model.CallDirectionType
 import com.example.data.model.SyncedCallLog
 import com.example.data.model.UiState
 import com.example.ui.components.EmptyStatePanel
+import com.example.ui.components.ParallelTabTopBar
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.BridgeMonoSmall
 import java.text.SimpleDateFormat
@@ -93,7 +99,9 @@ fun CallsTab(
     onOpenSettings: () -> Unit,
 ) {
     var searchQuery by remember { mutableStateOf("") }
+    var searchExpanded by remember { mutableStateOf(false) }
     var activeFilter by remember { mutableStateOf(CallFilter.ALL) }
+    var showOverflowMenu by remember { mutableStateOf(false) }
     var showClearAllConfirm by remember { mutableStateOf(false) }
 
     val allCalls = (callLogsState as? UiState.Success)?.data.orEmpty()
@@ -121,26 +129,10 @@ fun CallsTab(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 20.dp, end = 8.dp, top = 12.dp, bottom = 8.dp),
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Call History",
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = MaterialTheme.colorScheme.onBackground,
-                )
-                Text(
-                    text = "Synced from paired phones. Names and numbers are encrypted.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
+        ParallelTabTopBar(
+            title = "Calls",
+            subtitle = if (unreadMissedCount > 0) "$unreadMissedCount missed" else "Encrypted call log",
+            actions = {
                 if (unreadMissedCount > 0) {
                     IconButton(
                         onClick = onMarkAllCallsRead,
@@ -153,28 +145,62 @@ fun CallsTab(
                         )
                     }
                 }
-                if (canSyncLocalCalls) {
-                    OutlinedButton(
-                        onClick = onSyncLocalCalls,
-                        shape = RoundedCornerShape(12.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                        modifier = Modifier.testTag("sync_local_calls_button"),
-                    ) {
-                        Icon(Icons.Filled.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(5.dp))
-                        Text("Sync")
-                    }
+                IconButton(
+                    onClick = {
+                        if (searchExpanded && searchQuery.isNotEmpty()) {
+                            searchQuery = ""
+                        }
+                        searchExpanded = !searchExpanded
+                    },
+                    modifier = Modifier.testTag("toggle_calls_search_button"),
+                ) {
+                    Icon(
+                        imageVector = if (searchExpanded) Icons.Filled.Close else Icons.Filled.Search,
+                        contentDescription = if (searchExpanded) "Close search" else "Search calls",
+                    )
                 }
-                if (allCalls.isNotEmpty()) {
-                    IconButton(
-                        onClick = { showClearAllConfirm = true },
-                        modifier = Modifier.testTag("clear_all_calls_button"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.DeleteSweep,
-                            contentDescription = "Clear all call history",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                if (canSyncLocalCalls || allCalls.isNotEmpty()) {
+                    Box {
+                        IconButton(
+                            onClick = { showOverflowMenu = true },
+                            modifier = Modifier.testTag("calls_more_actions_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.MoreVert,
+                                contentDescription = "More call actions",
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = showOverflowMenu,
+                            onDismissRequest = { showOverflowMenu = false },
+                        ) {
+                            if (canSyncLocalCalls) {
+                                DropdownMenuItem(
+                                    text = { Text("Sync this phone's calls") },
+                                    leadingIcon = { Icon(Icons.Filled.Sync, contentDescription = null) },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        onSyncLocalCalls()
+                                    },
+                                )
+                            }
+                            if (allCalls.isNotEmpty()) {
+                                DropdownMenuItem(
+                                    text = { Text("Clear all call history", color = MaterialTheme.colorScheme.error) },
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Filled.DeleteSweep,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.error,
+                                        )
+                                    },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        showClearAllConfirm = true
+                                    },
+                                )
+                            }
+                        }
                     }
                 }
                 IconButton(
@@ -186,31 +212,33 @@ fun CallsTab(
                         contentDescription = "Settings",
                     )
                 }
-            }
-        }
-
-        OutlinedTextField(
-            value = searchQuery,
-            onValueChange = { searchQuery = it },
-            placeholder = { Text("Search caller or number") },
-            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-            trailingIcon = {
-                if (searchQuery.isNotEmpty()) {
-                    IconButton(onClick = { searchQuery = "" }) {
-                        Icon(Icons.Filled.Close, contentDescription = "Clear search")
-                    }
-                }
             },
-            singleLine = true,
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp)
-                .testTag("calls_search_input"),
         )
 
+        AnimatedVisibility(visible = searchExpanded || searchQuery.isNotEmpty()) {
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                placeholder = { Text("Search caller or number") },
+                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                trailingIcon = {
+                    if (searchQuery.isNotEmpty()) {
+                        IconButton(onClick = { searchQuery = "" }) {
+                            Icon(Icons.Filled.Close, contentDescription = "Clear search")
+                        }
+                    }
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                    .testTag("calls_search_input"),
+            )
+        }
+
         LazyRow(
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             items(CallFilter.entries, key = { it.name }) { filter ->
@@ -252,7 +280,7 @@ fun CallsTab(
                     )
                 } else {
                     LazyColumn(
-                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.fillMaxSize(),
                     ) {
@@ -263,6 +291,14 @@ fun CallsTab(
                                 onMarkRead = { onMarkCallRead(call.id) },
                                 onDelete = { onDeleteCall(call.id) },
                                 onTextNumber = onTextNumber,
+                            )
+                        }
+                        item(key = "calls_enc_footer") {
+                            Text(
+                                text = "Caller names and phone numbers are encrypted.",
+                                style = BridgeMonoSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
                             )
                         }
                     }
@@ -341,18 +377,24 @@ private fun CallLogCard(
         )
     }
 
-    Card(
-        colors = CardDefaults.cardColors(
-            containerColor = if (isUnreadMissed) {
-                MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.22f)
+    Surface(
+        color = if (isUnreadMissed) {
+            MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.2f)
+        } else {
+            MaterialTheme.colorScheme.surface
+        },
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(
+            width = if (isUnreadMissed) 1.dp else 0.75.dp,
+            color = if (isUnreadMissed) {
+                MaterialTheme.colorScheme.error.copy(alpha = 0.3f)
             } else {
-                MaterialTheme.colorScheme.surface
-            }
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+            },
         ),
-        shape = RoundedCornerShape(18.dp),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.5.dp),
         modifier = Modifier
             .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
             .clickable {
                 if (isUnreadMissed) onMarkRead()
             }
@@ -362,27 +404,30 @@ private fun CallLogCard(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .padding(start = 12.dp, top = 10.dp, bottom = 10.dp, end = 4.dp),
         ) {
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .size(42.dp)
+                    .size(40.dp)
                     .clip(CircleShape)
-                    .background(pillBg.copy(alpha = 0.7f)),
+                    .background(pillBg.copy(alpha = 0.65f)),
             ) {
                 Icon(
                     imageVector = icon,
                     contentDescription = type.label,
                     tint = tint,
-                    modifier = Modifier.size(20.dp),
+                    modifier = Modifier.size(19.dp),
                 )
             }
 
             Spacer(modifier = Modifier.width(12.dp))
 
             Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
                     Text(
                         text = contactName,
                         style = MaterialTheme.typography.titleSmall,
@@ -395,39 +440,45 @@ private fun CallLogCard(
                         Spacer(Modifier.width(6.dp))
                         Box(
                             modifier = Modifier
-                                .size(8.dp)
+                                .size(7.dp)
                                 .clip(CircleShape)
                                 .background(MaterialTheme.colorScheme.error)
                         )
                     }
-                }
-                if (phoneNumber.isNotBlank() && phoneNumber != contactName) {
+                    Spacer(modifier = Modifier.weight(1f))
                     Text(
-                        text = phoneNumber,
+                        text = formatCallTimestamp(call.callTimestampMillis),
                         style = BridgeMonoSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
                     )
                 }
-                Spacer(modifier = Modifier.height(4.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    StatusPill(
-                        label = type.label,
-                        containerColor = pillBg,
-                        contentColor = pillFg,
-                    )
+
+                Spacer(modifier = Modifier.height(2.dp))
+
+                Text(
+                    text = buildString {
+                        append(type.label)
+                        if (phoneNumber.isNotBlank() && phoneNumber != contactName) {
+                            append(" • ")
+                            append(phoneNumber)
+                        }
+                        if (call.durationSeconds > 0L) {
+                            val mins = call.durationSeconds / 60L
+                            val secs = call.durationSeconds % 60L
+                            append(if (mins > 0L) " • ${mins}m ${secs}s" else " • ${secs}s")
+                        }
+                    },
+                    style = BridgeMonoSmall,
+                    color = if (isUnreadMissed) tint else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+
+                if (call.sourceDeviceName.isNotBlank()) {
                     Text(
-                        text = formatCallMeta(
-                            callTimestampMillis = call.callTimestampMillis,
-                            durationSeconds = call.durationSeconds,
-                            sourceDeviceName = call.sourceDeviceName,
-                        ),
+                        text = call.sourceDeviceName,
                         style = BridgeMonoSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -447,6 +498,7 @@ private fun CallLogCard(
                         imageVector = Icons.AutoMirrored.Filled.Chat,
                         contentDescription = "Send text message to $contactName",
                         tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp),
                     )
                 }
             }
@@ -458,7 +510,8 @@ private fun CallLogCard(
                 Icon(
                     imageVector = Icons.Filled.DeleteOutline,
                     contentDescription = "Delete call entry",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                    modifier = Modifier.size(20.dp),
                 )
             }
         }

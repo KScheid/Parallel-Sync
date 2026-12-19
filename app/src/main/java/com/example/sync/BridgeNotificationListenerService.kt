@@ -61,20 +61,33 @@ class BridgeNotificationListenerService : NotificationListenerService() {
                 // we just synced via SMS_RECEIVED, skip duplicating it into Alerts.
                 if (settings.smsSyncEnabled && DeviceTelemetryHelper.isSmsAppPackage(applicationContext, pkg)) {
                     kotlinx.coroutines.delay(450L)
-                    if (SmsRelayReceiver.wasRecentlyRelayed(body) || SmsRelayReceiver.wasRecentlyRelayed(title)) {
+                    if (SmsRelayReceiver.wasRecentlyRelayed(body)) {
                         return@launch
                     }
                 }
 
                 val repository = BridgeLineRepository(applicationContext)
-                val allowed = repository.isAppSyncEnabled(uid, pkg, appName)
-                if (!allowed) return@launch
+                val cachedMode = AppRuleCache.getMode(uid, pkg)
+                val cachedCount = AppRuleCache.getKnownCount(uid, pkg)
+                if (cachedMode == com.example.data.model.AppAlertMode.OFF) {
+                    return@launch
+                }
+                val ruleKnownExists = cachedMode != null && cachedCount != null
+                if (cachedMode == null) {
+                    val allowed = repository.isAppSyncEnabled(uid, pkg, appName)
+                    if (!allowed) {
+                        AppRuleCache.put(uid, pkg, com.example.data.model.AppAlertMode.OFF, count = 0L)
+                        return@launch
+                    }
+                    AppRuleCache.put(uid, pkg, com.example.data.model.AppAlertMode.ON, count = 0L)
+                }
 
                 val key = BridgeCrypto.deriveKey(settings.e2eePassphrase, uid)
                 val encTitle = BridgeCrypto.encrypt(title.ifBlank { appName }.take(200), key)
                 val encBody = BridgeCrypto.encrypt(body.ifBlank { title }.take(1200), key)
+                val truePostedAt = posted.postTime.takeIf { it > 0L } ?: now
 
-                repository.recordSyncedNotification(
+                val result = repository.recordSyncedNotification(
                     userId = uid,
                     packageName = pkg,
                     appName = appName,
@@ -82,7 +95,14 @@ class BridgeNotificationListenerService : NotificationListenerService() {
                     encryptedBody = encBody,
                     sourceDeviceId = settings.deviceId,
                     sourceDeviceName = settings.deviceName,
+                    postedAtMillis = truePostedAt,
+                    knownRuleExists = ruleKnownExists,
+                    knownRuleCount = cachedCount,
+                    knownRuleMode = cachedMode,
                 )
+                if (result.isSuccess && result.getOrNull() != "muted") {
+                    AppRuleCache.incrementCount(uid, pkg)
+                }
             } catch (e: Exception) {
                 Log.w(TAG, "Failed to sync notification from $pkg: ${e.message}")
             }

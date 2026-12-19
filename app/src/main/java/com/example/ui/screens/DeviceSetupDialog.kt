@@ -625,13 +625,16 @@ fun DeviceSetupDialog(
                                 }
                             }
 
-                            if (testAlertSent || testSyncTriggered) {
+                            if (testAlertSent) {
                                 Text(
-                                    text = if (testAlertSent) {
-                                        "You should see a test notification from Parallel at the top of your screen."
-                                    } else {
-                                        "Sync started — your recent history will appear on both phones shortly."
-                                    },
+                                    text = "You should see a test notification from Parallel at the top of your screen.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.secondary,
+                                )
+                            }
+                            if (testSyncTriggered) {
+                                Text(
+                                    text = "Sync started — your recent history will appear on both phones shortly.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.secondary,
                                 )

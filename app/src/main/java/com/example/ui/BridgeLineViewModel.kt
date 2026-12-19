@@ -23,6 +23,7 @@ import com.example.data.model.SyncedNotification
 import com.example.data.model.ThemeMode
 import com.example.data.model.UiState
 import com.example.data.model.VaultConfig
+import com.example.sync.AppRuleCache
 import com.example.sync.BridgeLineSyncService
 import com.example.sync.DeviceTelemetryHelper
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -265,12 +266,23 @@ class BridgeLineViewModel(
     fun selectThread(threadId: String?) {
         _selectedThreadId.value = threadId
         if (!threadId.isNullOrBlank()) {
-            val thread = (threadsState.value as? UiState.Success)?.data
+            val state = threadsState.value
+            val thread = (state as? UiState.Success)?.data
                 ?.firstOrNull { it.id == threadId }
             if (thread != null && thread.unreadCount > 0L) {
                 viewModelScope.launch {
                     repository.markThreadRead(currentUserId, threadId)
                 }
+            }
+        }
+    }
+
+    fun markThreadReadIfUnread(threadId: String) {
+        val thread = (threadsState.value as? UiState.Success)?.data
+            ?.firstOrNull { it.id == threadId }
+        if (thread != null && thread.unreadCount > 0L) {
+            viewModelScope.launch {
+                repository.markThreadRead(currentUserId, threadId)
             }
         }
     }
@@ -319,7 +331,13 @@ class BridgeLineViewModel(
                 val key = withContext(Dispatchers.Default) {
                     BridgeCrypto.deriveKey(effectivePass, currentUserId)
                 }
-                val cloudVault = repository.getVaultConfig(currentUserId).getOrNull()
+                val vaultResult = repository.getVaultConfig(currentUserId)
+                if (vaultResult.isFailure) {
+                    postSnackbar("Couldn't verify passphrase online — check your connection and try again")
+                    onCompleted?.invoke(false)
+                    return@launch
+                }
+                val cloudVault = vaultResult.getOrNull()
                 if (cloudVault != null && cloudVault.keyCheckCiphertext.isNotBlank()) {
                     val matches = BridgeCrypto.verifyKeyCheckToken(cloudVault.keyCheckCiphertext, key)
                     if (!matches) {
@@ -329,7 +347,12 @@ class BridgeLineViewModel(
                     }
                 } else {
                     val token = BridgeCrypto.createKeyCheckToken(key)
-                    repository.saveVaultConfig(currentUserId, token)
+                    val saveVaultResult = repository.saveVaultConfig(currentUserId, token)
+                    if (saveVaultResult.isFailure) {
+                        postSnackbar("Couldn't save passphrase check online — check your connection and try again")
+                        onCompleted?.invoke(false)
+                        return@launch
+                    }
                 }
 
                 preferences.saveDeviceSetup(
@@ -468,7 +491,12 @@ class BridgeLineViewModel(
                 val key = withContext(Dispatchers.Default) {
                     BridgeCrypto.deriveKey(clean, currentUserId)
                 }
-                val cloudVault = repository.getVaultConfig(currentUserId).getOrNull()
+                val vaultResult = repository.getVaultConfig(currentUserId)
+                if (vaultResult.isFailure && !forceResetVault) {
+                    postSnackbar("Couldn't verify passphrase online — check your connection and try again")
+                    return@launch
+                }
+                val cloudVault = vaultResult.getOrNull()
                 if (!forceResetVault && cloudVault != null && cloudVault.keyCheckCiphertext.isNotBlank()) {
                     if (!BridgeCrypto.verifyKeyCheckToken(cloudVault.keyCheckCiphertext, key)) {
                         postSnackbar("That passphrase doesn't match your other phone")
@@ -476,9 +504,17 @@ class BridgeLineViewModel(
                     }
                 } else {
                     val token = BridgeCrypto.createKeyCheckToken(key)
-                    repository.saveVaultConfig(currentUserId, token)
+                    val saveVaultResult = repository.saveVaultConfig(currentUserId, token)
+                    if (saveVaultResult.isFailure) {
+                        postSnackbar("Couldn't update passphrase check online — check your connection and try again")
+                        return@launch
+                    }
                 }
-                preferences.savePassphrase(clean)
+                val saved = preferences.savePassphrase(clean)
+                if (!saved) {
+                    postSnackbar("Couldn't securely save passphrase on this device")
+                    return@launch
+                }
                 if (BridgeLineSyncService.isRunningFlow.value) {
                     BridgeLineSyncService.start(context.applicationContext)
                 }
@@ -516,6 +552,47 @@ class BridgeLineViewModel(
     fun setThemeMode(themeMode: ThemeMode) {
         viewModelScope.launch {
             preferences.setThemeMode(themeMode)
+        }
+    }
+
+    fun setOverrideSilentForFindPhone(enabled: Boolean) {
+        viewModelScope.launch {
+            preferences.setOverrideSilentForFindPhone(enabled)
+        }
+    }
+
+    fun setRetentionDays(days: Int) {
+        viewModelScope.launch {
+            preferences.setRetentionDays(days)
+            val label = if (days > 0) "Older items auto-delete after $days days" else "Auto-delete turned off"
+            postSnackbar(label)
+        }
+    }
+
+    fun runRetentionCleanupNow() {
+        viewModelScope.launch {
+            val days = localSettings.value.retentionDays
+            if (days <= 0) {
+                postSnackbar("Pick 7 days or 30 days to clean up old history")
+                return@launch
+            }
+            _isBusy.value = true
+            try {
+                repository.pruneOldSyncedData(currentUserId, days).fold(
+                    onSuccess = { count ->
+                        preferences.setLastCleanupAtMillis(System.currentTimeMillis())
+                        postSnackbar(
+                            if (count > 0) "Cleaned up $count old item${if (count == 1) "" else "s"}"
+                            else "Nothing older than $days days to clean up"
+                        )
+                    },
+                    onFailure = { err ->
+                        postSnackbar(err.localizedMessage ?: "Couldn't clean up old history")
+                    }
+                )
+            } finally {
+                _isBusy.value = false
+            }
         }
     }
 
@@ -668,6 +745,7 @@ class BridgeLineViewModel(
         viewModelScope.launch {
             repository.setAppAlertMode(currentUserId, packageName, appName, mode).fold(
                 onSuccess = {
+                    AppRuleCache.put(currentUserId, packageName, mode)
                     val msg = when (mode) {
                         AppAlertMode.ON -> "$appName alerts turned on"
                         AppAlertMode.SILENT -> "$appName set to Silent (saved, no alert)"
@@ -716,7 +794,9 @@ class BridgeLineViewModel(
                 if (handled.compareAndSet(false, true)) {
                     viewModelScope.launch {
                         repository.deleteNotification(currentUserId, notifId).onFailure { err ->
-                            postSnackbar(err.localizedMessage ?: "Couldn't delete notification")
+                            if (_snackbarEvent.value == null) {
+                                postSnackbar(err.localizedMessage ?: "Couldn't delete notification")
+                            }
                         }
                         _pendingDeletedNotifIds.update { it - notifId }
                     }
@@ -826,7 +906,9 @@ class BridgeLineViewModel(
                 if (handled.compareAndSet(false, true)) {
                     viewModelScope.launch {
                         repository.deleteCallLog(currentUserId, callId).onFailure { err ->
-                            postSnackbar(err.localizedMessage ?: "Couldn't delete call")
+                            if (_snackbarEvent.value == null) {
+                                postSnackbar(err.localizedMessage ?: "Couldn't delete call")
+                            }
                         }
                         _pendingDeletedCallIds.update { it - callId }
                     }
@@ -880,6 +962,7 @@ class BridgeLineViewModel(
     }
 
     suspend fun prepareForSignOut(context: Context) {
+        AppRuleCache.clear()
         BridgeLineSyncService.stop(context.applicationContext)
         val snapshot = preferences.getSnapshot()
         if (snapshot.deviceId.isNotBlank()) {

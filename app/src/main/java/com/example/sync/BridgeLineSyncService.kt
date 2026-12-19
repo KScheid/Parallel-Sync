@@ -94,7 +94,17 @@ class BridgeLineSyncService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
+        val previousUid = activeUserId
         activeUserId = uid
+        val userChanged = previousUid != null && previousUid != uid
+        if (userChanged) {
+            AppRuleCache.clear()
+            lastListenerConfigSignature = null
+            unregisterCallLogObserver()
+            syncJob?.cancel()
+            settingsJob?.cancel()
+            heartbeatJob?.cancel()
+        }
 
         val initialNotification = BridgeNotificationHelper.buildForegroundNotification(
             context = this,
@@ -105,7 +115,7 @@ class BridgeLineSyncService : Service() {
         startInForegroundCompat(initialNotification)
         _isRunning.value = true
 
-        if (settingsJob == null || settingsJob?.isActive != true) {
+        if (userChanged || settingsJob == null || settingsJob?.isActive != true) {
             observeSettingsAndRunListeners(uid)
             startHeartbeatLoop(uid)
         } else if (intent?.action == ACTION_REFRESH_OBSERVERS) {
@@ -172,7 +182,23 @@ class BridgeLineSyncService : Service() {
                     } else {
                         ensureCallLogObserver(uid, settings, key, forceReattach = false)
                     }
+
+                    maybeRunRetentionCleanup(uid, settings)
                 }
+        }
+    }
+
+    private fun maybeRunRetentionCleanup(uid: String, settings: LocalDeviceSettings) {
+        if (settings.retentionDays <= 0) return
+        val now = System.currentTimeMillis()
+        if (now - settings.lastCleanupAtMillis < CLEANUP_INTERVAL_MILLIS) return
+        serviceScope.launch {
+            preferences.setLastCleanupAtMillis(now)
+            repository.pruneOldSyncedData(uid, settings.retentionDays).onSuccess { count ->
+                if (count > 0) {
+                    Log.i(TAG, "Retention cleanup removed $count expired item(s) older than ${settings.retentionDays}d")
+                }
+            }
         }
     }
 
@@ -260,6 +286,7 @@ class BridgeLineSyncService : Service() {
                         Log.w(TAG, "App rules listener error: ${e.message}")
                     }
                     .collect { rules ->
+                        AppRuleCache.replaceAll(uid, rules)
                         appAlertModes.clear()
                         rules.forEach { rule ->
                             if (rule.packageName.isNotBlank()) {
@@ -529,8 +556,11 @@ class BridgeLineSyncService : Service() {
             try {
                 val execResult: Result<String> = when (cmd.parsedCommandType) {
                     RemoteCommandType.SYNC_SMS_INBOX -> executeSyncSmsInbox(uid, settings, key)
-                    RemoteCommandType.SYNC_CALL_LOG -> executeSyncCallLogs(uid, settings, key, limit = 40, markAsRead = false)
-                    RemoteCommandType.PING_RING -> DeviceTelemetryHelper.playFindPhoneChime(this)
+                    RemoteCommandType.SYNC_CALL_LOG -> executeSyncCallLogs(uid, settings, key, limit = 40, markAsRead = true)
+                    RemoteCommandType.PING_RING -> DeviceTelemetryHelper.playFindPhoneChime(
+                        context = this,
+                        overrideSilent = settings.overrideSilentForFindPhone,
+                    )
                     RemoteCommandType.SET_RINGER_NORMAL ->
                         DeviceTelemetryHelper.setRingerMode(this, RingerModeState.NORMAL)
                     RemoteCommandType.SET_RINGER_VIBRATE ->
@@ -539,15 +569,6 @@ class BridgeLineSyncService : Service() {
                         DeviceTelemetryHelper.setRingerMode(this, RingerModeState.SILENT)
                     RemoteCommandType.REFRESH_STATUS -> {
                         val t = DeviceTelemetryHelper.collectTelemetry(this)
-                        repository.updateTelemetryHeartbeat(
-                            userId = uid,
-                            deviceId = settings.deviceId,
-                            liveSyncActive = true,
-                            batteryPercent = t.batteryPercent,
-                            charging = t.charging,
-                            ringerMode = t.ringerMode,
-                            networkType = t.networkType,
-                        )
                         Result.success("Battery ${t.batteryPercent}%, ${t.networkType}, ${t.ringerMode.label}")
                     }
                 }
@@ -717,6 +738,7 @@ class BridgeLineSyncService : Service() {
     }
 
     override fun onDestroy() {
+        val generation = ++serviceGeneration
         _isRunning.value = false
         unregisterCallLogObserver()
         settingsJob?.cancel()
@@ -728,6 +750,8 @@ class BridgeLineSyncService : Service() {
         if (!uid.isNullOrBlank() && !deviceId.isNullOrBlank() && Firebase.auth.currentUser?.uid == uid) {
             val telemetry = DeviceTelemetryHelper.collectTelemetry(this)
             CoroutineScope(Dispatchers.IO).launch {
+                // Skip marking offline if a newer service instance already started
+                if (serviceGeneration != generation || _isRunning.value) return@launch
                 repository.updateTelemetryHeartbeat(
                     userId = uid,
                     deviceId = deviceId,
@@ -752,15 +776,24 @@ class BridgeLineSyncService : Service() {
         private const val ACTION_STOP = "com.example.sync.ACTION_STOP"
         private const val ACTION_REFRESH_OBSERVERS = "com.example.sync.ACTION_REFRESH_OBSERVERS"
         private const val RECENT_ALERT_WINDOW_MILLIS = 5 * 60_000L
+        private const val CLEANUP_INTERVAL_MILLIS = 12 * 60 * 60_000L
+
+        @Volatile
+        private var serviceGeneration = 0L
 
         private val _isRunning = MutableStateFlow(false)
         val isRunningFlow: StateFlow<Boolean> = _isRunning.asStateFlow()
 
         fun start(context: Context) {
+            serviceGeneration++
             val intent = Intent(context, BridgeLineSyncService::class.java).apply {
                 action = ACTION_START
             }
-            ContextCompat.startForegroundService(context, intent)
+            try {
+                ContextCompat.startForegroundService(context, intent)
+            } catch (e: Exception) {
+                Log.w(TAG, "Unable to start foreground sync service: ${e.message}")
+            }
         }
 
         fun refreshObservers(context: Context) {

@@ -118,8 +118,10 @@ class SmsRelayReceiver : BroadcastReceiver() {
             if (normalizedNotif.isEmpty()) return false
             val now = System.currentTimeMillis()
             return recentRelayedSmsBodies.entries.any { (smsBody, ts) ->
-                (now - ts) <= 30_000L &&
-                    (normalizedNotif == smsBody || normalizedNotif.contains(smsBody) || smsBody.contains(normalizedNotif))
+                if ((now - ts) > 30_000L) return@any false
+                if (normalizedNotif == smsBody) return@any true
+                val shorterLen = minOf(normalizedNotif.length, smsBody.length)
+                shorterLen >= 6 && (normalizedNotif.contains(smsBody) || smsBody.contains(normalizedNotif))
             }
         }
 

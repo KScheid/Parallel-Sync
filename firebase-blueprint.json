@@ -105,6 +105,7 @@
         "sourceDeviceId": { "type": "string" },
         "sourceDeviceName": { "type": "string" },
         "read": { "type": "boolean" },
+        "postedAtMillis": { "type": "integer" },
         "postedAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

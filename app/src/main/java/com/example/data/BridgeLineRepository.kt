@@ -24,6 +24,7 @@ import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldPath
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -220,7 +221,7 @@ class BridgeLineRepository(
                     snapshot.toObjects(
                         SyncedNotification::class.java,
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    ).sortedByDescending { it.postedAt ?: Timestamp(0, 0) }
+                    ).sortedByDescending { it.effectivePostedAtMillis }
                 }
                 .catch { error ->
                     logStreamErrorIfSignedIn(uid, error, OperationType.LIST, path)
@@ -796,10 +797,12 @@ class BridgeLineRepository(
             require(isValidFirestoreId(threadId)) { "Invalid thread ID." }
             val threadRef = userDoc(uid).collection("threads").document(threadId)
             val messages = threadRef.collection("messages").get().await()
-            val batch = db.batch()
-            messages.documents.forEach { batch.delete(it.reference) }
-            batch.delete(threadRef)
-            batch.commit().await()
+            messages.documents.chunked(250).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { batch.delete(it.reference) }
+                batch.commit().await()
+            }
+            threadRef.delete().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -854,6 +857,10 @@ class BridgeLineRepository(
         encryptedBody: String,
         sourceDeviceId: String,
         sourceDeviceName: String,
+        postedAtMillis: Long = System.currentTimeMillis(),
+        knownRuleExists: Boolean = false,
+        knownRuleCount: Long? = null,
+        knownRuleMode: AppAlertMode? = null,
     ): Result<String> {
         val path = "users/$userId/notifications"
         return try {
@@ -861,13 +868,54 @@ class BridgeLineRepository(
             val cleanPkg = packageName.trim().take(160)
             val cleanApp = appName.trim().take(80).ifEmpty { cleanPkg.take(80) }
             val cleanDevice = sourceDeviceName.trim().take(60).ifEmpty { "Linked Device" }
+            val effectivePostedAt = if (postedAtMillis > 0L) postedAtMillis else System.currentTimeMillis()
             require(cleanPkg.isNotEmpty()) { "Package name required." }
             require(encryptedTitle.length in 1..1024) { "Encrypted title out of bounds." }
             require(encryptedBody.length in 1..4096) { "Encrypted body out of bounds." }
             require(isValidFirestoreId(sourceDeviceId)) { "Invalid device ID." }
 
+            if (knownRuleMode == AppAlertMode.OFF) {
+                return Result.success("muted")
+            }
+
             val ruleId = buildAppRuleId(cleanPkg)
             val ruleRef = userDoc(uid).collection("appSyncRules").document(ruleId)
+            val notifRef = userDoc(uid).collection("notifications").document()
+            val notifPayload = mapOf(
+                "packageName" to cleanPkg,
+                "appName" to cleanApp,
+                "encryptedTitle" to encryptedTitle,
+                "encryptedBody" to encryptedBody,
+                "sourceDeviceId" to sourceDeviceId,
+                "sourceDeviceName" to cleanDevice,
+                "read" to false,
+                "postedAtMillis" to effectivePostedAt,
+                "postedAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp(),
+            )
+
+            // Fast path: rule already cached in memory, skip redundant ruleRef.get()
+            if (knownRuleExists && knownRuleCount != null) {
+                try {
+                    val fastBatch = db.batch()
+                    fastBatch.set(notifRef, notifPayload)
+                    fastBatch.update(
+                        ruleRef,
+                        mapOf(
+                            "appName" to cleanApp,
+                            "notificationCount" to (knownRuleCount + 1L).coerceAtMost(1000000L),
+                            "lastNotifiedAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp(),
+                        )
+                    )
+                    fastBatch.commit().await()
+                    return Result.success(notifRef.id)
+                } catch (e: FirebaseFirestoreException) {
+                    if (e.code != FirebaseFirestoreException.Code.NOT_FOUND) throw e
+                    // Rule document was removed remotely; fall through to read-and-create path.
+                }
+            }
+
             val ruleSnap = ruleRef.get().await()
             if (ruleSnap.exists()) {
                 val mode = AppAlertMode.fromRaw(
@@ -879,22 +927,8 @@ class BridgeLineRepository(
                 }
             }
 
-            val notifRef = userDoc(uid).collection("notifications").document()
             val batch = db.batch()
-            batch.set(
-                notifRef,
-                mapOf(
-                    "packageName" to cleanPkg,
-                    "appName" to cleanApp,
-                    "encryptedTitle" to encryptedTitle,
-                    "encryptedBody" to encryptedBody,
-                    "sourceDeviceId" to sourceDeviceId,
-                    "sourceDeviceName" to cleanDevice,
-                    "read" to false,
-                    "postedAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp(),
-                )
-            )
+            batch.set(notifRef, notifPayload)
             if (ruleSnap.exists()) {
                 val currentCount = ruleSnap.getLong("notificationCount") ?: 0L
                 batch.update(
@@ -1052,10 +1086,62 @@ class BridgeLineRepository(
                 .get()
                 .await()
             if (snap.isEmpty) return Result.success(Unit)
-            val batch = db.batch()
-            snap.documents.forEach { batch.delete(it.reference) }
-            batch.commit().await()
+            snap.documents.chunked(250).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { batch.delete(it.reference) }
+                batch.commit().await()
+            }
             Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- Retention Cleanup ---
+
+    suspend fun pruneOldSyncedData(userId: String, retentionDays: Int): Result<Int> {
+        if (retentionDays <= 0) return Result.success(0)
+        val path = "users/$userId"
+        return try {
+            val uid = requireUserId(userId)
+            val cutoffMillis = System.currentTimeMillis() - (retentionDays * 24L * 60L * 60L * 1000L)
+            val cutoffTimestamp = Timestamp(java.util.Date(cutoffMillis))
+            var removed = 0
+
+            val oldNotifs = userDoc(uid).collection("notifications")
+                .whereLessThan("postedAt", cutoffTimestamp)
+                .get()
+                .await()
+            if (!oldNotifs.isEmpty) {
+                oldNotifs.documents.chunked(250).forEach { chunk ->
+                    val batch = db.batch()
+                    chunk.forEach { batch.delete(it.reference) }
+                    batch.commit().await()
+                }
+                removed += oldNotifs.size()
+            }
+
+            val oldCommands = userDoc(uid).collection("remoteCommands")
+                .whereLessThan("createdAt", cutoffTimestamp)
+                .get()
+                .await()
+            val removableCommands = oldCommands.documents.filter { doc ->
+                val status = doc.getString("status")
+                status == RemoteCommandStatus.EXECUTED.name || status == RemoteCommandStatus.FAILED.name
+            }
+            if (removableCommands.isNotEmpty()) {
+                removableCommands.chunked(250).forEach { chunk ->
+                    val batch = db.batch()
+                    chunk.forEach { batch.delete(it.reference) }
+                    batch.commit().await()
+                }
+                removed += removableCommands.size
+            }
+
+            Result.success(removed)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -1157,13 +1243,19 @@ class BridgeLineRepository(
 
             val cleanDevice = sourceDeviceName.trim().take(60).ifEmpty { "Linked Device" }
             val colRef = userDoc(uid).collection("callLogs")
-            val existingSnap = colRef
-                .whereEqualTo("sourceDeviceId", sourceDeviceId)
-                .get()
-                .await()
-            val existingIds = existingSnap.documents.mapTo(HashSet()) { it.id }
+            val candidateEntries = entries.filter { isValidFirestoreId(it.callId) }
+            if (candidateEntries.isEmpty()) return Result.success(0)
 
-            val newEntries = entries.filter { it.callId !in existingIds && isValidFirestoreId(it.callId) }
+            val existingIds = HashSet<String>()
+            candidateEntries.map { it.callId }.distinct().chunked(30).forEach { idChunk ->
+                val existingSnap = colRef
+                    .whereIn(FieldPath.documentId(), idChunk)
+                    .get()
+                    .await()
+                existingSnap.documents.forEach { existingIds.add(it.id) }
+            }
+
+            val newEntries = candidateEntries.filter { it.callId !in existingIds }
             if (newEntries.isEmpty()) return Result.success(0)
 
             var written = 0

@@ -1,6 +1,8 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -84,6 +86,7 @@ import com.example.ui.ThreadFilter
 import com.example.ui.VaultStatus
 import com.example.ui.components.E2eeBadge
 import com.example.ui.components.EmptyStatePanel
+import com.example.ui.components.ParallelTabTopBar
 import com.example.ui.components.StatusPill
 import com.example.ui.components.contactInitials
 import com.example.ui.components.formatClockMillis
@@ -165,7 +168,6 @@ fun MessagesTab(
                         selectedThreadId = selectedThreadId,
                         preferredBridgeName = preferredBridge?.name,
                         e2eeKey = e2eeKey,
-                        e2eeUnlocked = vaultStatus == VaultStatus.UNLOCKED,
                         searchQuery = searchQuery,
                         onSearchQueryChange = { searchQuery = it },
                         activeFilter = activeFilter,
@@ -243,7 +245,6 @@ fun MessagesTab(
                     selectedThreadId = selectedThreadId,
                     preferredBridgeName = preferredBridge?.name,
                     e2eeKey = e2eeKey,
-                    e2eeUnlocked = vaultStatus == VaultStatus.UNLOCKED,
                     searchQuery = searchQuery,
                     onSearchQueryChange = { searchQuery = it },
                     activeFilter = activeFilter,
@@ -290,7 +291,6 @@ private fun ChatThreadListPane(
     selectedThreadId: String?,
     preferredBridgeName: String?,
     e2eeKey: SecretKey?,
-    e2eeUnlocked: Boolean,
     searchQuery: String,
     onSearchQueryChange: (String) -> Unit,
     activeFilter: ThreadFilter,
@@ -301,32 +301,14 @@ private fun ChatThreadListPane(
     onSelectThread: (String) -> Unit,
     onOpenNewChat: () -> Unit,
 ) {
+    var searchExpanded by remember { mutableStateOf(false) }
+
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 20.dp, end = 8.dp, top = 12.dp, bottom = 8.dp),
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Chats",
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = MaterialTheme.colorScheme.onBackground,
-                    )
-                    Text(
-                        text = if (preferredBridgeName != null) {
-                            "Sending via $preferredBridgeName"
-                        } else {
-                            "Synced text conversations by number"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
+            ParallelTabTopBar(
+                title = "Chats",
+                subtitle = if (preferredBridgeName != null) "Sending via $preferredBridgeName" else null,
+                actions = {
                     if (hasUnreadThreads) {
                         IconButton(
                             onClick = onMarkAllThreadsRead,
@@ -339,7 +321,20 @@ private fun ChatThreadListPane(
                             )
                         }
                     }
-                    E2eeBadge(unlocked = e2eeUnlocked)
+                    IconButton(
+                        onClick = {
+                            if (searchExpanded && searchQuery.isNotEmpty()) {
+                                onSearchQueryChange("")
+                            }
+                            searchExpanded = !searchExpanded
+                        },
+                        modifier = Modifier.testTag("toggle_chats_search_button"),
+                    ) {
+                        Icon(
+                            imageVector = if (searchExpanded) Icons.Filled.Close else Icons.Filled.Search,
+                            contentDescription = if (searchExpanded) "Close search" else "Search chats",
+                        )
+                    }
                     IconButton(
                         onClick = onOpenSettings,
                         modifier = Modifier.testTag("open_settings_button"),
@@ -349,31 +344,33 @@ private fun ChatThreadListPane(
                             contentDescription = "Settings",
                         )
                     }
-                }
-            }
-
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = onSearchQueryChange,
-                placeholder = { Text("Search phone numbers or messages") },
-                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                trailingIcon = {
-                    if (searchQuery.isNotEmpty()) {
-                        IconButton(onClick = { onSearchQueryChange("") }) {
-                            Icon(Icons.Filled.Close, contentDescription = "Clear search")
-                        }
-                    }
                 },
-                singleLine = true,
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-                    .testTag("messages_search_input"),
             )
 
+            AnimatedVisibility(visible = searchExpanded || searchQuery.isNotEmpty()) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = onSearchQueryChange,
+                    placeholder = { Text("Search phone numbers or messages") },
+                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                    trailingIcon = {
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(onClick = { onSearchQueryChange("") }) {
+                                Icon(Icons.Filled.Close, contentDescription = "Clear search")
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                        .testTag("messages_search_input"),
+                )
+            }
+
             LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 items(ThreadFilter.entries) { filter ->
@@ -473,29 +470,36 @@ private fun ChatThreadCard(
     }
 
     val containerColor = if (isSelected) {
-        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
     } else {
         MaterialTheme.colorScheme.surface
     }
 
-    Card(
-        colors = CardDefaults.cardColors(containerColor = containerColor),
-        elevation = CardDefaults.cardElevation(defaultElevation = if (isSelected) 2.dp else 0.5.dp),
-        shape = RoundedCornerShape(18.dp),
+    Surface(
+        color = containerColor,
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(
+            width = if (isSelected || thread.unreadCount > 0L) 1.dp else 0.75.dp,
+            color = when {
+                isSelected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                thread.unreadCount > 0L -> MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
+                else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+            },
+        ),
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)
             .testTag("thread_card_${thread.id}"),
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(14.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
         ) {
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .size(48.dp)
+                    .size(44.dp)
                     .clip(CircleShape)
                     .background(
                         if (thread.unreadCount > 0L) {
@@ -507,7 +511,8 @@ private fun ChatThreadCard(
             ) {
                 Text(
                     text = contactInitials(displayName, thread.phoneNumber),
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
                     color = if (thread.unreadCount > 0L) {
                         MaterialTheme.colorScheme.onPrimary
                     } else {
@@ -525,7 +530,7 @@ private fun ChatThreadCard(
                 ) {
                     Text(
                         text = displayName,
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleSmall,
                         fontWeight = if (thread.unreadCount > 0L) FontWeight.Bold else FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -538,52 +543,59 @@ private fun ChatThreadCard(
                             fallback = thread.updatedAt ?: thread.createdAt,
                         ),
                         style = BridgeMonoSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (thread.unreadCount > 0L) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
                     )
                 }
 
-                if (displayName != thread.phoneNumber) {
+                Spacer(modifier = Modifier.height(2.dp))
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
                     Text(
-                        text = thread.phoneNumber,
-                        style = BridgeMonoSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        text = if (thread.parsedLastDirection == MessageDirection.OUTGOING_REPLY) {
+                            "You: $preview"
+                        } else preview,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (thread.unreadCount > 0L) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
                     )
-                }
-
-                Spacer(modifier = Modifier.height(3.dp))
-
-                Text(
-                    text = if (thread.parsedLastDirection == MessageDirection.OUTGOING_REPLY) {
-                        "You: $preview"
-                    } else preview,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = if (thread.unreadCount > 0L) {
-                        MaterialTheme.colorScheme.onSurface
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-
-                if (thread.unreadCount > 0L || thread.pendingReplyCount > 0L) {
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        if (thread.unreadCount > 0L) {
-                            StatusPill(
-                                label = "${thread.unreadCount} new",
-                                containerColor = MaterialTheme.colorScheme.primary,
-                                contentColor = MaterialTheme.colorScheme.onPrimary,
-                            )
-                        }
-                        if (thread.pendingReplyCount > 0L) {
-                            StatusPill(
-                                label = "Sending via SIM",
-                                containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                                contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                    if (thread.unreadCount > 0L) {
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primary)
+                                .padding(horizontal = 7.dp, vertical = 2.dp),
+                        ) {
+                            Text(
+                                text = if (thread.unreadCount > 99L) "99+" else thread.unreadCount.toString(),
+                                style = BridgeMonoSmall,
+                                color = MaterialTheme.colorScheme.onPrimary,
                             )
                         }
                     }
+                }
+
+                if (thread.pendingReplyCount > 0L) {
+                    Spacer(modifier = Modifier.height(5.dp))
+                    StatusPill(
+                        label = "Sending via SIM",
+                        containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                    )
                 }
             }
         }
@@ -781,10 +793,10 @@ private fun PhoneNumberChatScreen(
                     onValueChange = { if (it.length <= 2000) replyText = it },
                     placeholder = {
                         Text(
-                            if (preferredBridge != null) {
-                                "Text via ${preferredBridge.name} (encrypted)..."
-                            } else {
-                                "Send encrypted SMS reply..."
+                            when {
+                                !e2eeUnlocked -> "Unlock passphrase to reply..."
+                                preferredBridge != null -> "Text via ${preferredBridge.name} (encrypted)..."
+                                else -> "No paired sending phone connected"
                             }
                         )
                     },
@@ -977,7 +989,21 @@ private fun NewRemoteSmsSheet(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
-            if (bridgeDevices.size > 1) {
+            if (bridgeDevices.isEmpty()) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Surface(
+                    color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.6f),
+                    contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = "No paired sending phone is linked yet. Your text will stay queued until a phone with SMS permission connects.",
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    )
+                }
+            } else if (bridgeDevices.size > 1) {
                 Spacer(modifier = Modifier.height(12.dp))
                 Text("Send through device:", style = MaterialTheme.typography.labelMedium)
                 LazyRow(

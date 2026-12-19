@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -21,6 +22,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DeleteSweep
@@ -34,6 +37,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -41,7 +46,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -69,8 +73,10 @@ import com.example.data.model.AppSyncRule
 import com.example.data.model.SyncedNotification
 import com.example.data.model.UiState
 import com.example.ui.components.EmptyStatePanel
+import com.example.ui.components.ParallelTabTopBar
 import com.example.ui.components.StatusPill
-import com.example.ui.components.formatRelativeTimestamp
+import androidx.compose.foundation.BorderStroke
+import com.example.ui.components.formatRelativeMillis
 import com.example.ui.theme.BridgeMonoSmall
 import javax.crypto.SecretKey
 
@@ -94,8 +100,10 @@ fun NotificationsTab(
     onOpenSettings: () -> Unit,
 ) {
     var searchQuery by remember { mutableStateOf("") }
+    var searchExpanded by remember { mutableStateOf(false) }
     var selectedPackageFilter by remember { mutableStateOf<String?>(null) }
     var sortMode by remember { mutableStateOf(AlertSortMode.NEWEST) }
+    var showAppFilterMenu by remember { mutableStateOf(false) }
     var showAppRulesSheet by remember { mutableStateOf(false) }
     var appToClear by remember { mutableStateOf<Pair<String, String>?>(null) }
 
@@ -112,6 +120,11 @@ fun NotificationsTab(
         map.entries.sortedBy { it.value.lowercase() }
     }
 
+    val selectedAppLabel = remember(selectedPackageFilter, distinctApps) {
+        if (selectedPackageFilter == null) "All Apps"
+        else distinctApps.firstOrNull { it.key == selectedPackageFilter }?.value ?: "Filtered"
+    }
+
     val filteredNotifications = remember(allNotifications, searchQuery, selectedPackageFilter, e2eeKey, sortMode) {
         val filtered = allNotifications.filter { notif ->
             val matchesApp = selectedPackageFilter == null || notif.packageName == selectedPackageFilter
@@ -124,10 +137,10 @@ fun NotificationsTab(
             matchesApp && matchesQuery
         }
         when (sortMode) {
-            AlertSortMode.NEWEST -> filtered.sortedByDescending { it.postedAt?.toDate()?.time ?: 0L }
+            AlertSortMode.NEWEST -> filtered.sortedByDescending { it.effectivePostedAtMillis }
             AlertSortMode.UNREAD -> filtered.sortedWith(
                 compareBy<SyncedNotification> { it.read }
-                    .thenByDescending { it.postedAt?.toDate()?.time ?: 0L }
+                    .thenByDescending { it.effectivePostedAtMillis }
             )
             AlertSortMode.BY_APP -> filtered
         }
@@ -142,29 +155,10 @@ fun NotificationsTab(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 20.dp, end = 8.dp, top = 12.dp, bottom = 8.dp),
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Alerts",
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = MaterialTheme.colorScheme.onBackground,
-                )
-                Text(
-                    text = when {
-                        unreadCount > 0 -> "$unreadCount unread • Tap any alert to mark read"
-                        else -> "Synced app notifications"
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
+        ParallelTabTopBar(
+            title = "Alerts",
+            subtitle = if (unreadCount > 0) "$unreadCount unread" else null,
+            actions = {
                 if (unreadCount > 0) {
                     IconButton(
                         onClick = onMarkAllNotificationsRead,
@@ -177,15 +171,28 @@ fun NotificationsTab(
                         )
                     }
                 }
-                OutlinedButton(
+                IconButton(
+                    onClick = {
+                        if (searchExpanded && searchQuery.isNotEmpty()) {
+                            searchQuery = ""
+                        }
+                        searchExpanded = !searchExpanded
+                    },
+                    modifier = Modifier.testTag("toggle_alerts_search_button"),
+                ) {
+                    Icon(
+                        imageVector = if (searchExpanded) Icons.Filled.Close else Icons.Filled.Search,
+                        contentDescription = if (searchExpanded) "Close search" else "Search alerts",
+                    )
+                }
+                IconButton(
                     onClick = { showAppRulesSheet = true },
-                    shape = RoundedCornerShape(12.dp),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                     modifier = Modifier.testTag("open_app_sync_filters_button"),
                 ) {
-                    Icon(Icons.Filled.Tune, null, Modifier.size(16.dp))
-                    Spacer(Modifier.width(5.dp))
-                    Text("Apps (${distinctApps.size})")
+                    Icon(
+                        imageVector = Icons.Filled.Tune,
+                        contentDescription = "Per-app alert controls",
+                    )
                 }
                 IconButton(
                     onClick = onOpenSettings,
@@ -196,95 +203,98 @@ fun NotificationsTab(
                         contentDescription = "Settings",
                     )
                 }
-            }
-        }
-
-        OutlinedTextField(
-            value = searchQuery,
-            onValueChange = { searchQuery = it },
-            placeholder = { Text("Search notifications or apps") },
-            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-            trailingIcon = {
-                if (searchQuery.isNotEmpty()) {
-                    IconButton(onClick = { searchQuery = "" }) {
-                        Icon(Icons.Filled.Close, contentDescription = "Clear search")
-                    }
-                }
             },
-            singleLine = true,
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp)
-                .testTag("notifications_search_input"),
         )
 
-        Spacer(modifier = Modifier.height(10.dp))
-
-        SingleChoiceSegmentedButtonRow(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp),
-        ) {
-            AlertSortMode.entries.forEachIndexed { index, mode ->
-                SegmentedButton(
-                    selected = sortMode == mode,
-                    onClick = { sortMode = mode },
-                    shape = SegmentedButtonDefaults.itemShape(
-                        index = index,
-                        count = AlertSortMode.entries.size,
-                    ),
-                    modifier = Modifier.testTag("alerts_sort_${mode.name.lowercase()}"),
-                ) {
-                    Text(mode.label)
-                }
-            }
+        AnimatedVisibility(visible = searchExpanded || searchQuery.isNotEmpty()) {
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                placeholder = { Text("Search notifications or apps") },
+                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                trailingIcon = {
+                    if (searchQuery.isNotEmpty()) {
+                        IconButton(onClick = { searchQuery = "" }) {
+                            Icon(Icons.Filled.Close, contentDescription = "Clear search")
+                        }
+                    }
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                    .testTag("notifications_search_input"),
+            )
         }
 
-        if (distinctApps.isNotEmpty()) {
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                item {
-                    FilterChip(
-                        selected = selectedPackageFilter == null,
-                        onClick = { selectedPackageFilter = null },
-                        label = { Text("All Apps") },
-                        modifier = Modifier.testTag("notif_filter_all"),
-                    )
-                }
-                items(distinctApps, key = { it.key }) { (pkg, appName) ->
-                    val mode = ruleByPackage[pkg]?.parsedAlertMode ?: AppAlertMode.ON
-                    val chipText = when (mode) {
-                        AppAlertMode.ON -> appName
-                        AppAlertMode.SILENT -> "$appName (Silent)"
-                        AppAlertMode.OFF -> "$appName (Off)"
-                    }
-                    FilterChip(
-                        selected = selectedPackageFilter == pkg,
-                        onClick = {
-                            selectedPackageFilter = if (selectedPackageFilter == pkg) null else pkg
-                        },
-                        label = { Text(chipText) },
-                        leadingIcon = if (mode != AppAlertMode.ON) {
-                            {
+        // Single clean control row: Sort chips + compact App filter dropdown
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            items(AlertSortMode.entries, key = { it.name }) { mode ->
+                FilterChip(
+                    selected = sortMode == mode,
+                    onClick = { sortMode = mode },
+                    label = { Text(mode.label) },
+                    modifier = Modifier.testTag("alerts_sort_${mode.name.lowercase()}"),
+                )
+            }
+            if (distinctApps.isNotEmpty()) {
+                item(key = "app_filter_dropdown") {
+                    Box {
+                        FilterChip(
+                            selected = selectedPackageFilter != null,
+                            onClick = { showAppFilterMenu = true },
+                            label = { Text(selectedAppLabel) },
+                            trailingIcon = {
                                 Icon(
-                                    imageVector = if (mode == AppAlertMode.SILENT) {
-                                        Icons.Filled.NotificationsPaused
-                                    } else {
-                                        Icons.Filled.NotificationsOff
+                                    imageVector = Icons.Filled.ArrowDropDown,
+                                    contentDescription = "Filter by app",
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            },
+                            modifier = Modifier.testTag("notif_filter_dropdown"),
+                        )
+                        DropdownMenu(
+                            expanded = showAppFilterMenu,
+                            onDismissRequest = { showAppFilterMenu = false },
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("All Apps") },
+                                leadingIcon = if (selectedPackageFilter == null) {
+                                    { Icon(Icons.Filled.Check, contentDescription = null) }
+                                } else null,
+                                onClick = {
+                                    selectedPackageFilter = null
+                                    showAppFilterMenu = false
+                                },
+                            )
+                            HorizontalDivider()
+                            distinctApps.forEach { (pkg, appName) ->
+                                val mode = ruleByPackage[pkg]?.parsedAlertMode ?: AppAlertMode.ON
+                                val suffix = when (mode) {
+                                    AppAlertMode.ON -> ""
+                                    AppAlertMode.SILENT -> " (Silent)"
+                                    AppAlertMode.OFF -> " (Off)"
+                                }
+                                DropdownMenuItem(
+                                    text = { Text("$appName$suffix") },
+                                    leadingIcon = if (selectedPackageFilter == pkg) {
+                                        { Icon(Icons.Filled.Check, contentDescription = null) }
+                                    } else null,
+                                    onClick = {
+                                        selectedPackageFilter = pkg
+                                        showAppFilterMenu = false
                                     },
-                                    contentDescription = mode.label,
-                                    modifier = Modifier.size(16.dp),
                                 )
                             }
-                        } else null,
-                    )
+                        }
+                    }
                 }
             }
-        } else {
-            Spacer(modifier = Modifier.height(8.dp))
         }
 
         when (notificationsState) {
@@ -413,7 +423,6 @@ fun NotificationsTab(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AppGroupHeaderCard(
     appName: String,
@@ -423,6 +432,8 @@ private fun AppGroupHeaderCard(
     onChangeMode: (AppAlertMode) -> Unit,
     onRequestClear: () -> Unit,
 ) {
+    var modeMenuOpen by remember { mutableStateOf(false) }
+
     Surface(
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
         shape = RoundedCornerShape(16.dp),
@@ -430,74 +441,81 @@ private fun AppGroupHeaderCard(
             .fillMaxWidth()
             .testTag("app_group_header_$packageName"),
     ) {
-        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(
-                            if (alertMode == AppAlertMode.ON) MaterialTheme.colorScheme.primaryContainer
-                            else MaterialTheme.colorScheme.outlineVariant
-                        ),
-                ) {
-                    Text(
-                        text = appName.take(2).uppercase(),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = if (alertMode == AppAlertMode.ON) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Spacer(modifier = Modifier.width(10.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Text(
-                            text = appName,
-                            style = MaterialTheme.typography.titleMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(
+                        if (alertMode == AppAlertMode.ON) MaterialTheme.colorScheme.primaryContainer
+                        else MaterialTheme.colorScheme.outlineVariant
+                    ),
+            ) {
+                Text(
+                    text = appName.take(2).uppercase(),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (alertMode == AppAlertMode.ON) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Spacer(modifier = Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "$appName ($count)",
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = alertMode.description,
+                    style = BridgeMonoSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Box {
+                FilterChip(
+                    selected = alertMode == AppAlertMode.ON,
+                    onClick = { modeMenuOpen = true },
+                    label = { Text(alertMode.label) },
+                    trailingIcon = {
+                        Icon(
+                            imageVector = Icons.Filled.ArrowDropDown,
+                            contentDescription = "Change $appName alert mode",
+                            modifier = Modifier.size(18.dp),
                         )
-                        StatusPill(
-                            label = "$count",
-                            containerColor = MaterialTheme.colorScheme.surface,
-                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    },
+                    modifier = Modifier.testTag("group_mode_picker_$packageName"),
+                )
+                DropdownMenu(
+                    expanded = modeMenuOpen,
+                    onDismissRequest = { modeMenuOpen = false },
+                ) {
+                    AppAlertMode.entries.forEach { mode ->
+                        DropdownMenuItem(
+                            text = { Text("${mode.label} — ${mode.description}") },
+                            leadingIcon = if (alertMode == mode) {
+                                { Icon(Icons.Filled.Check, contentDescription = null) }
+                            } else null,
+                            onClick = {
+                                modeMenuOpen = false
+                                onChangeMode(mode)
+                            },
                         )
                     }
-                    Text(
-                        text = alertMode.description,
-                        style = BridgeMonoSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                IconButton(
-                    onClick = onRequestClear,
-                    modifier = Modifier.testTag("clear_app_notifs_$packageName"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.DeleteSweep,
-                        contentDescription = "Clear notifications for $appName",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
                 }
             }
-            Spacer(modifier = Modifier.height(8.dp))
-            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                AppAlertMode.entries.forEachIndexed { index, mode ->
-                    SegmentedButton(
-                        selected = alertMode == mode,
-                        onClick = { onChangeMode(mode) },
-                        shape = SegmentedButtonDefaults.itemShape(
-                            index = index,
-                            count = AppAlertMode.entries.size,
-                        ),
-                        modifier = Modifier.testTag("group_mode_${packageName}_${mode.name.lowercase()}"),
-                    ) {
-                        Text(mode.label)
-                    }
-                }
+            IconButton(
+                onClick = onRequestClear,
+                modifier = Modifier.testTag("clear_app_notifs_$packageName"),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.DeleteSweep,
+                    contentDescription = "Clear notifications for $appName",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
     }
@@ -519,16 +537,21 @@ private fun SyncedNotificationCard(
         BridgeCrypto.decryptOrPlaceholder(notif.encryptedBody, e2eeKey)
     }
 
-    Card(
-        colors = CardDefaults.cardColors(
-            containerColor = if (!notif.read) {
-                MaterialTheme.colorScheme.surface
-            } else {
-                MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)
-            }
-        ),
+    Surface(
+        color = if (!notif.read) {
+            MaterialTheme.colorScheme.surface
+        } else {
+            MaterialTheme.colorScheme.surface.copy(alpha = 0.72f)
+        },
         shape = RoundedCornerShape(16.dp),
-        elevation = CardDefaults.cardElevation(defaultElevation = if (!notif.read) 1.5.dp else 0.5.dp),
+        border = BorderStroke(
+            width = if (!notif.read) 1.dp else 0.75.dp,
+            color = if (!notif.read) {
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
+            } else {
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+            },
+        ),
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
@@ -537,29 +560,52 @@ private fun SyncedNotificationCard(
     ) {
         Row(
             verticalAlignment = Alignment.Top,
-            modifier = Modifier.padding(14.dp),
+            modifier = Modifier.padding(start = 14.dp, top = 12.dp, bottom = 12.dp, end = 4.dp),
         ) {
-            if (!notif.read) {
+            if (showAppBadge) {
                 Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .padding(top = 6.dp, end = 10.dp)
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primary)
-                )
+                        .padding(top = 2.dp, end = 12.dp)
+                        .size(38.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(
+                            if (appAlertMode == AppAlertMode.SILENT) {
+                                MaterialTheme.colorScheme.surfaceVariant
+                            } else if (!notif.read) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
+                            }
+                        ),
+                ) {
+                    Text(
+                        text = notif.appName.ifBlank { "A" }.take(2).uppercase(),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (appAlertMode == AppAlertMode.SILENT || notif.read) {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        } else {
+                            MaterialTheme.colorScheme.primary
+                        },
+                    )
+                }
             }
 
             Column(modifier = Modifier.weight(1f)) {
-                if (showAppBadge) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.padding(bottom = 4.dp),
-                    ) {
-                        StatusPill(
-                            label = notif.appName.ifBlank { "App" },
-                            containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
-                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    if (showAppBadge) {
+                        Text(
+                            text = notif.appName.ifBlank { "App" },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
                         )
                         if (appAlertMode == AppAlertMode.SILENT) {
                             StatusPill(
@@ -568,54 +614,59 @@ private fun SyncedNotificationCard(
                                 contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        Spacer(modifier = Modifier.weight(1f))
+                    } else {
                         Text(
-                            text = formatRelativeTimestamp(notif.postedAt),
-                            style = BridgeMonoSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            text = title,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = if (!notif.read) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
                         )
                     }
+                    Spacer(modifier = Modifier.weight(1f))
+                    if (!notif.read) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primary)
+                        )
+                    }
+                    Text(
+                        text = formatRelativeMillis(notif.effectivePostedAtMillis, notif.postedAt),
+                        style = BridgeMonoSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
 
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
+                if (showAppBadge) {
+                    Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         text = title,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = if (!notif.read) FontWeight.Bold else FontWeight.Medium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
                     )
-                    if (!showAppBadge) {
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = formatRelativeTimestamp(notif.postedAt),
-                            style = BridgeMonoSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
                 }
 
-                Spacer(modifier = Modifier.height(4.dp))
+                Spacer(modifier = Modifier.height(2.dp))
 
                 Text(
                     text = body,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 4,
+                    maxLines = 3,
                     overflow = TextOverflow.Ellipsis,
                 )
 
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(4.dp))
 
                 Text(
-                    text = "from ${notif.sourceDeviceName.ifBlank { "Paired Phone" }}",
+                    text = notif.sourceDeviceName.ifBlank { "Paired Phone" },
                     style = BridgeMonoSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
                 )
             }
 
@@ -626,7 +677,8 @@ private fun SyncedNotificationCard(
                 Icon(
                     imageVector = Icons.Filled.DeleteOutline,
                     contentDescription = "Delete notification",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                    modifier = Modifier.size(20.dp),
                 )
             }
         }

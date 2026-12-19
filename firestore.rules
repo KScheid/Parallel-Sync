@@ -92,6 +92,7 @@ service cloud.firestore {
              isValidId(data.sourceDeviceId) &&
              data.sourceDeviceName is string && data.sourceDeviceName.size() >= 1 && data.sourceDeviceName.size() <= 60 &&
              data.read is bool &&
+             (!('postedAtMillis' in data) || (data.postedAtMillis is int && data.postedAtMillis >= 0)) &&
              isValidTimestamp(data.postedAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -281,7 +282,7 @@ service cloud.firestore {
                        ]) &&
                        incoming().keys().hasOnly([
                          'packageName', 'appName', 'encryptedTitle', 'encryptedBody',
-                         'sourceDeviceId', 'sourceDeviceName', 'read', 'postedAt', 'updatedAt'
+                         'sourceDeviceId', 'sourceDeviceName', 'read', 'postedAtMillis', 'postedAt', 'updatedAt'
                        ]) &&
                        isValidSyncedNotification(incoming());
 

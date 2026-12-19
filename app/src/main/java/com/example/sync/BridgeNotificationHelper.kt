@@ -126,9 +126,10 @@ object BridgeNotificationHelper {
             putExtra(EXTRA_OPEN_TAB, TAB_MESSAGES)
             putExtra(EXTRA_THREAD_ID, threadId)
         }
+        val notifId = 3000 + (threadId.hashCode() and 0x7FFF)
         val pendingIntent = PendingIntent.getActivity(
             context,
-            threadId.hashCode(),
+            notifId,
             openIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
@@ -146,7 +147,7 @@ object BridgeNotificationHelper {
             .build()
 
         NotificationManagerCompat.from(context).notify(
-            3000 + (threadId.hashCode() and 0x7FFF),
+            notifId,
             notification
         )
     }
@@ -166,9 +167,10 @@ object BridgeNotificationHelper {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra(EXTRA_OPEN_TAB, TAB_NOTIFICATIONS)
         }
+        val systemNotifId = 40000 + (notifId.hashCode() and 0x7FFF)
         val pendingIntent = PendingIntent.getActivity(
             context,
-            notifId.hashCode(),
+            systemNotifId,
             openIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
@@ -190,7 +192,7 @@ object BridgeNotificationHelper {
             .build()
 
         NotificationManagerCompat.from(context).notify(
-            4000 + (notifId.hashCode() and 0x7FFF),
+            systemNotifId,
             notification
         )
     }
@@ -208,9 +210,10 @@ object BridgeNotificationHelper {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra(EXTRA_OPEN_TAB, TAB_CALLS)
         }
+        val systemNotifId = 80000 + (callId.hashCode() and 0x7FFF)
         val pendingIntent = PendingIntent.getActivity(
             context,
-            callId.hashCode(),
+            systemNotifId,
             openIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
@@ -227,7 +230,7 @@ object BridgeNotificationHelper {
             .build()
 
         NotificationManagerCompat.from(context).notify(
-            5000 + (callId.hashCode() and 0x7FFF),
+            systemNotifId,
             notification
         )
     }

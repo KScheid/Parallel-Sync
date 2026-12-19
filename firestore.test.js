@@ -87,6 +87,7 @@ function validNotificationDoc(ts = validPastTime()) {
     sourceDeviceId: "dev_phone_b_01",
     sourceDeviceName: "Pixel 9 (Phone B)",
     read: false,
+    postedAtMillis: Date.now() - 2000,
     postedAt: ts,
     updatedAt: ts,
   };
@@ -474,10 +475,21 @@ describe("BridgeLine Firestore Security Rules", () => {
         })
       );
 
-      // Queries matching repository
+      // Negative postedAtMillis rejected
+      await assertFails(
+        base.collection("notifications").doc("notif_bad_ts").set({
+          ...validNotificationDoc(),
+          postedAtMillis: -1,
+        })
+      );
+
+      // Queries matching repository (including retention cleanup range queries)
       await assertSucceeds(base.collection("notifications").orderBy("postedAt", "desc").limit(200).get());
       await assertSucceeds(
         base.collection("notifications").where("packageName", "==", "com.whatsapp").get()
+      );
+      await assertSucceeds(
+        base.collection("notifications").where("postedAt", "<", new Date()).get()
       );
       await assertSucceeds(base.collection("appSyncRules").orderBy("appName", "asc").get());
 
@@ -518,9 +530,10 @@ describe("BridgeLine Firestore Security Rules", () => {
         })
       );
 
-      // List query matching repository
+      // List query & retention cleanup range query matching repository
       const snap = await assertSucceeds(cmdsCol.orderBy("createdAt", "desc").limit(30).get());
       assert.equal(snap.size, 1);
+      await assertSucceeds(cmdsCol.where("createdAt", "<", new Date()).get());
 
       // SYNC_CALL_LOG command type accepted
       const callCmdRef = cmdsCol.doc("cmd_calls_1");

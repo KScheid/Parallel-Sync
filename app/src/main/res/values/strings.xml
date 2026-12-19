@@ -7,14 +7,14 @@
     <string name="nav_messages">Chats</string>
     <string name="nav_calls">Calls</string>
     <string name="nav_notifications">Alerts</string>
-    <string name="nav_remote">Remote</string>
+    <string name="nav_remote">Phones</string>
     <string name="action_new_chat">New Chat</string>
     <string name="empty_messages_title">No synced text chats yet</string>
-    <string name="empty_messages_body">Start a new chat to text any phone number through your paired phone, or pull recent texts from your paired phone tab.</string>
+    <string name="empty_messages_body">Start a new chat to text any phone number through your paired phone, or pull recent texts from the Phones tab.</string>
     <string name="empty_calls_title">No synced call history yet</string>
-    <string name="empty_calls_body">Grant Call Log permission on your sending phone to mirror incoming, outgoing, and missed calls automatically.</string>
+    <string name="empty_calls_body">Allow Call History permission on your sending phone to sync incoming, outgoing, and missed calls automatically.</string>
     <string name="empty_notifs_title">No synced notifications yet</string>
-    <string name="empty_notifs_body">Enable Notification Access on your sending phone (under App Info allow restricted settings if sideloaded) to mirror app notifications here.</string>
-    <string name="empty_devices_title">Only this phone is linked</string>
-    <string name="empty_devices_body">Install Parallel on your second phone, sign in with the same Google account, and enter the same encryption passphrase to pair.</string>
+    <string name="empty_notifs_body">Turn on Notification Access on your sending phone to mirror app notifications here.</string>
+    <string name="empty_devices_title">No paired phone yet</string>
+    <string name="empty_devices_body">Install Parallel on your other phone, sign in with the same Google account, and enter the same passphrase to link them.</string>
 </resources>

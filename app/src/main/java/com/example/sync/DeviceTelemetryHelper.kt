@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.RingtoneManager
 import android.net.ConnectivityManager
@@ -118,10 +119,10 @@ object DeviceTelemetryHelper {
         val expectedComponent = ComponentName(
             context,
             BridgeNotificationListenerService::class.java
-        ).flattenToString()
-        return enabledListeners.split(':').any {
-            it.equals(expectedComponent, ignoreCase = true) ||
-                it.contains(BridgeNotificationListenerService::class.java.simpleName)
+        )
+        return enabledListeners.split(':').any { entry ->
+            val parsed = ComponentName.unflattenFromString(entry)
+            parsed == expectedComponent
         }
     }
 
@@ -170,6 +171,23 @@ object DeviceTelemetryHelper {
             } catch (e: Exception) {
                 Log.w(TAG, "Unable to open battery optimization settings: ${e.message}")
             }
+        }
+    }
+
+    fun hasDndAccess(context: Context): Boolean {
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            ?: return true
+        return nm.isNotificationPolicyAccessGranted
+    }
+
+    fun openDndAccessSettings(context: Context) {
+        val intent = Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        try {
+            context.startActivity(intent)
+        } catch (e: Exception) {
+            Log.w(TAG, "Unable to open Do Not Disturb settings: ${e.message}")
         }
     }
 
@@ -273,7 +291,9 @@ object DeviceTelemetryHelper {
                     val body = if (bodyIdx >= 0) cursor.getString(bodyIdx).orEmpty().trim() else ""
                     val type = if (typeIdx >= 0) cursor.getInt(typeIdx) else Telephony.Sms.MESSAGE_TYPE_INBOX
                     val date = if (dateIdx >= 0) cursor.getLong(dateIdx) else 0L
-                    if (address.isNotEmpty() && body.isNotEmpty()) {
+                    if (address.isNotEmpty() && body.isNotEmpty() &&
+                        (type == Telephony.Sms.MESSAGE_TYPE_INBOX || type == Telephony.Sms.MESSAGE_TYPE_SENT)
+                    ) {
                         val isIncoming = type == Telephony.Sms.MESSAGE_TYPE_INBOX
                         entries.add(
                             LocalSmsEntry(
@@ -381,11 +401,18 @@ object DeviceTelemetryHelper {
         }
     }
 
-    fun playFindPhoneChime(context: Context): Result<String> {
+    fun playFindPhoneChime(context: Context, overrideSilent: Boolean = false): Result<String> {
         return try {
             val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
                 ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
             val ringtone = RingtoneManager.getRingtone(context, uri)
+            if (overrideSilent && ringtone != null) {
+                ringtone.audioAttributes = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ALARM)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+            }
             ringtone?.play()
             android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
                 try {
@@ -393,7 +420,12 @@ object DeviceTelemetryHelper {
                 } catch (_: Exception) {
                 }
             }, 4000L)
-            Result.success("Played locate chime for 4 seconds")
+            val msg = if (overrideSilent) {
+                "Played locate chime loudly (alarm stream) for 4 seconds"
+            } else {
+                "Played locate chime for 4 seconds"
+            }
+            Result.success(msg)
         } catch (e: Exception) {
             Result.failure(e)
         }

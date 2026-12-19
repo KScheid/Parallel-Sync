@@ -27,12 +27,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.outlined.Chat
 import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.NotificationsActive
-import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.outlined.Call
+import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material.icons.outlined.Notifications
-import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -298,6 +298,11 @@ private fun AuthenticatedBridgeLineApp(
         }
     }
 
+    LaunchedEffect(selectedThreadId, threadsState) {
+        val threadId = selectedThreadId ?: return@LaunchedEffect
+        viewModel.markThreadReadIfUnread(threadId)
+    }
+
     val visibleNotificationsState = remember(notificationsState, pendingDeletedNotifIds) {
         when (val s = notificationsState) {
             is UiState.Success -> {
@@ -329,12 +334,6 @@ private fun AuthenticatedBridgeLineApp(
         (visibleNotificationsState as? UiState.Success)?.data?.count { !it.read } ?: 0
     }
     val devicesList = (devicesState as? UiState.Success)?.data.orEmpty()
-    val otherDevices = remember(devicesList, localSettings.deviceId) {
-        devicesList.filter { it.id != localSettings.deviceId }
-    }
-    val remoteTabLabel = remember(otherDevices) {
-        if (otherDevices.size == 1) otherDevices.first().name.take(12) else "Phones"
-    }
 
     val showSetupWizard = !localSettings.setupCompleted && localSettings.deviceId.isNotBlank()
 
@@ -348,6 +347,7 @@ private fun AuthenticatedBridgeLineApp(
             onRunSetupGuide = { showEditDeviceDialog = true },
             onOpenPassphraseDialog = { showPassphraseDialog = true },
             onToggleLiveSync = { enable -> viewModel.toggleLiveSync(context, enable) },
+            onToggleOverrideSilent = viewModel::setOverrideSilentForFindPhone,
             onUpdateAlertPreferences = { alerts, sms, calls, apps ->
                 viewModel.setAlertPreferences(context, alerts, sms, calls, apps)
             },
@@ -357,6 +357,8 @@ private fun AuthenticatedBridgeLineApp(
             onPermissionsChanged = { viewModel.refreshPermissionsAndObservers(context) },
             onImportLocalSms = { viewModel.importLocalSmsInboxNow(context) },
             onImportLocalCallLogs = { viewModel.importLocalCallLogsNow(context) },
+            onRetentionDaysSelected = viewModel::setRetentionDays,
+            onCleanUpNow = viewModel::runRetentionCleanupNow,
             onThemeModeSelected = viewModel::setThemeMode,
             onSignOut = {
                 showSettingsScreen = false
@@ -372,15 +374,19 @@ private fun AuthenticatedBridgeLineApp(
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val useNavRail = maxWidth >= 680.dp
 
+            val isViewingOpenChatThread = currentDestination == AppDestination.MESSAGES &&
+                selectedThreadId != null &&
+                (threadsState as? UiState.Success)?.data?.any { it.id == selectedThreadId } == true
+
             Scaffold(
                 contentWindowInsets = WindowInsets.safeDrawing,
                 snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
                 bottomBar = {
-                    if (!useNavRail && selectedThreadId == null) {
+                    if (!useNavRail && !isViewingOpenChatThread) {
                         NavigationBar {
                             AppDestination.entries.forEach { dest ->
                                 val selected = currentDestination == dest
-                                val label = if (dest == AppDestination.REMOTE) remoteTabLabel else dest.label
+                                val label = dest.label
                                 NavigationBarItem(
                                     selected = selected,
                                     onClick = { currentDestination = dest },
@@ -417,7 +423,7 @@ private fun AuthenticatedBridgeLineApp(
                         NavigationRail {
                             AppDestination.entries.forEach { dest ->
                                 val selected = currentDestination == dest
-                                val label = if (dest == AppDestination.REMOTE) remoteTabLabel else dest.label
+                                val label = dest.label
                                 NavigationRailItem(
                                     selected = selected,
                                     onClick = { currentDestination = dest },
@@ -538,6 +544,7 @@ private fun AuthenticatedBridgeLineApp(
                                     devicesState = devicesState,
                                     remoteCommandsState = remoteCommandsState,
                                     localSettings = localSettings,
+                                    isLiveSyncRunning = isLiveSyncRunning,
                                     onSendRemoteCommand = viewModel::sendRemoteCommand,
                                     onRemoveDevice = viewModel::removeDevice,
                                     onOpenSettings = { showSettingsScreen = true },
@@ -651,7 +658,7 @@ private fun DestinationIconWithBadge(
         AppDestination.MESSAGES -> if (selected) Icons.AutoMirrored.Filled.Chat else Icons.AutoMirrored.Outlined.Chat
         AppDestination.CALLS -> if (selected) Icons.Filled.Call else Icons.Outlined.Call
         AppDestination.NOTIFICATIONS -> if (selected) Icons.Filled.Notifications else Icons.Outlined.Notifications
-        AppDestination.REMOTE -> if (selected) Icons.Filled.PhoneAndroid else Icons.Outlined.PhoneAndroid
+        AppDestination.REMOTE -> if (selected) Icons.Filled.Devices else Icons.Outlined.Devices
     }
     val badgeCount = when (destination) {
         AppDestination.MESSAGES -> unreadMessages.toInt()
