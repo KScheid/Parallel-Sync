@@ -86,6 +86,7 @@ import com.example.ui.ThreadFilter
 import com.example.ui.VaultStatus
 import com.example.ui.components.E2eeBadge
 import com.example.ui.components.EmptyStatePanel
+import com.example.ui.components.LinkifiedText
 import com.example.ui.components.ParallelTabTopBar
 import com.example.ui.components.StatusPill
 import com.example.ui.components.contactInitials
@@ -902,9 +903,11 @@ private fun EncryptedChatBubble(
             modifier = Modifier.widthIn(max = 310.dp),
         ) {
             Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-                Text(
+                LinkifiedText(
                     text = decryptedBody,
                     style = MaterialTheme.typography.bodyLarge,
+                    color = textColor,
+                    linkColor = if (isOutgoing) textColor else MaterialTheme.colorScheme.primary,
                 )
                 Spacer(modifier = Modifier.height(5.dp))
                 Row(

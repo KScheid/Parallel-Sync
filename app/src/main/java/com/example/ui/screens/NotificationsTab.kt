@@ -73,6 +73,7 @@ import com.example.data.model.AppSyncRule
 import com.example.data.model.SyncedNotification
 import com.example.data.model.UiState
 import com.example.ui.components.EmptyStatePanel
+import com.example.ui.components.LinkifiedText
 import com.example.ui.components.ParallelTabTopBar
 import com.example.ui.components.StatusPill
 import androidx.compose.foundation.BorderStroke
@@ -653,10 +654,11 @@ private fun SyncedNotificationCard(
 
                 Spacer(modifier = Modifier.height(2.dp))
 
-                Text(
+                LinkifiedText(
                     text = body,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    linkColor = MaterialTheme.colorScheme.primary,
                     maxLines = 3,
                     overflow = TextOverflow.Ellipsis,
                 )
